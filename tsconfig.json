@@ -1,0 +1,11 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./frontend" }
+  ],
+  "exclude": [
+    "node_modules",
+    "frontend/dist",
+    "backend/node_modules"
+  ]
+}

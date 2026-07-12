@@ -1,0 +1,36 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAllowedAdmin() {
+      return request.auth != null
+        && request.auth.token.email in [
+          'contact.rinzgroup@gmail.com'
+        ];
+    }
+
+    match /site_meta/{docId} {
+      allow read: if true;
+      allow create, update, delete: if isAllowedAdmin();
+    }
+
+    match /portfolio_entries/{slug} {
+      allow read: if true;
+      allow create, update, delete: if isAllowedAdmin();
+    }
+
+    match /people/{slug} {
+      allow read: if true;
+      allow create, update, delete: if isAllowedAdmin();
+    }
+
+    match /news/{slug} {
+      allow read: if true;
+      allow create, update, delete: if isAllowedAdmin();
+    }
+
+    match /leads/{leadId} {
+      allow create: if true;
+      allow read, update, delete: if isAllowedAdmin();
+    }
+  }
+}

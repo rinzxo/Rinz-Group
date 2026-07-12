@@ -1,0 +1,21 @@
+{
+  "name": "rinzgroup-backend",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch server.js",
+    "start": "node server.js",
+    "build": "node --check server.js",
+    "seed:mock": "node scripts/seedMockData.js"
+  },
+  "dependencies": {
+    "@google/genai": "^2.11.0",
+    "cors": "^2.8.5",
+    "dotenv": "^17.2.3",
+    "express": "^5.1.0",
+    "firebase": "^12.11.0",
+    "firebase-admin": "^13.7.0",
+    "web-push": "^3.6.7"
+  }
+}

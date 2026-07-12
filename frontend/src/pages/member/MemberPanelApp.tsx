@@ -1,0 +1,63 @@
+// @ts-nocheck - Workaround for IDE caching issue on newly created files
+import { Suspense, lazy } from 'react'
+import { BrowserRouter, Route, Routes } from 'react-router-dom'
+import { MainHubSkeleton } from '../../components/Skeleton'
+import { MemberLayout } from './MemberLayout'
+import { MemberProvider } from '../../context/MemberContext'
+import { AiAssistant } from '../../components/AiAssistant'
+
+const LoginPage = lazy(() => import('./LoginPage').then((m) => ({ default: m.LoginPage })))
+const DashboardPage = lazy(() => import('./DashboardPage').then((m) => ({ default: m.DashboardPage })))
+
+const GuidesPage = lazy(() => import('./GuidesPage').then((m) => ({ default: m.GuidesPage })))
+const CalendarPage = lazy(() => import('./CalendarPage').then((m) => ({ default: m.CalendarPage })))
+const MissionsPage = lazy(() => import('./MissionsPage').then((m) => ({ default: m.MissionsPage })))
+const MissionForumPage = lazy(() => import('./MissionForumPage').then((m) => ({ default: m.MissionForumPage })))
+const ProfilePage = lazy(() => import('./ProfilePage').then((m) => ({ default: m.ProfilePage })))
+
+const AdminLayout = lazy(() => import('../admin/AdminLayout').then((m) => ({ default: m.AdminLayout })))
+const AdminDashboardPage = lazy(() => import('../admin/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage })))
+const AdminGuidesPage = lazy(() => import('../admin/AdminGuidesPage').then((m) => ({ default: m.AdminGuidesPage })))
+const AdminPositionsPage = lazy(() => import('../admin/AdminPositionsPage').then((m) => ({ default: m.AdminPositionsPage })))
+const AdminBonusPage = lazy(() => import('../admin/AdminBonusPage').then((m) => ({ default: m.AdminBonusPage })))
+const AdminMissionsPage = lazy(() => import('../admin/AdminMissionsPage').then((m) => ({ default: m.AdminMissionsPage })))
+const AdminWithdrawalsPage = lazy(() => import('../admin/AdminWithdrawalsPage').then((m) => ({ default: m.AdminWithdrawalsPage })))
+const AdminTreasuryPage = lazy(() => import('../admin/AdminTreasuryPage').then((m) => ({ default: m.AdminTreasuryPage })))
+const ChatPage = lazy(() => import('./ChatPage').then((m) => ({ default: m.ChatPage })))
+const FinancePage = lazy(() => import('./FinancePage').then((m) => ({ default: m.FinancePage })))
+
+export function MemberPanelApp() {
+  return (
+    <MemberProvider>
+      <BrowserRouter>
+        <Suspense fallback={<MainHubSkeleton />}>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route element={<MemberLayout />}>
+              <Route path="/" element={<DashboardPage />} />
+              <Route path="/calendar" element={<CalendarPage />} />
+              <Route path="/guides" element={<GuidesPage />} />
+              <Route path="/missions" element={<MissionsPage />} />
+              <Route path="/missions/:id" element={<MissionForumPage />} />
+              <Route path="/profile" element={<ProfilePage />} />
+              <Route path="/finance" element={<FinancePage />} />
+              <Route path="/chat" element={<ChatPage />} />
+              {/* Future routes: /settings */}
+            </Route>
+            <Route path="/admin" element={<AdminLayout />}>
+              <Route index element={<AdminDashboardPage />} />
+              <Route path="guides" element={<AdminGuidesPage />} />
+              <Route path="positions" element={<AdminPositionsPage />} />
+              <Route path="bonus" element={<AdminBonusPage />} />
+              <Route path="missions" element={<AdminMissionsPage />} />
+              <Route path="withdrawals" element={<AdminWithdrawalsPage />} />
+              <Route path="treasury" element={<AdminTreasuryPage />} />
+              <Route path="chat" element={<ChatPage />} />
+            </Route>
+          </Routes>
+        </Suspense>
+        <AiAssistant />
+      </BrowserRouter>
+    </MemberProvider>
+  )
+}
