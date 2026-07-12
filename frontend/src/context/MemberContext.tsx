@@ -82,10 +82,10 @@ export function MemberProvider({ children }: { children: ReactNode }) {
   const fetchData = async () => {
     setIsLoading(true)
     try {
-      const { data: userData, error: userError } = await supabase.auth.getUser()
-      if (userError || !userData?.user) throw userError || new Error('No user')
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
+      if (sessionError || !sessionData?.session?.user) throw sessionError || new Error('No user')
 
-      const userId = userData.user.id
+      const userId = sessionData.session.user.id
 
       // Fetch Profile with Position
       const { data: profileData } = await supabase
