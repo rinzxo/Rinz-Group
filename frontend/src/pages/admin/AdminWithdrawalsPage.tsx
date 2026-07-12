@@ -151,71 +151,124 @@ export function AdminWithdrawalsPage() {
         <div className="rounded-3xl border border-white/10 bg-white/5 p-6 sm:p-8">
           {isLoading ? (
             <p className="text-white/40">Loading...</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm text-white/80">
-                <thead className="border-b border-white/10 text-xs tracking-widest text-white/40 uppercase">
-                  <tr>
-                    <th className="pb-4 font-medium">Date</th>
-                    <th className="pb-4 font-medium">Employee</th>
-                    <th className="pb-4 font-medium">Amount & Payout Info</th>
-                    <th className="pb-4 font-medium">Status</th>
-                    <th className="pb-4 font-medium text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {withdrawals.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="py-8 text-center text-white/40">No withdrawals found.</td>
-                    </tr>
-                  ) : (
-                    withdrawals.map(w => (
-                      <tr key={w.id}>
-                        <td className="py-4 whitespace-nowrap">
-                          {new Date(w.created_at).toLocaleDateString()}
-                        </td>
-                        <td className="py-4">
+            <>
+              {/* Mobile View: Cards */}
+              <div className="md:hidden space-y-4">
+                {withdrawals.length === 0 ? (
+                  <p className="text-center text-white/40 py-8 border border-dashed border-white/20 rounded-2xl bg-black/40 text-sm">No withdrawals found.</p>
+                ) : (
+                  withdrawals.map(w => (
+                    <div key={w.id} className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col gap-3">
+                      <div className="flex justify-between items-start">
+                        <div>
                           <p className="font-semibold text-white">{w.employee_profiles?.name}</p>
-                        </td>
-                        <td className="py-4">
-                          <p className="text-[#d0b06f] font-bold text-lg mb-1">RVC {w.amount_rvc}</p>
-                          <p className="text-xs text-white/60">
-                            {w.employee_profiles?.payment_channels?.name || 'Unknown Channel'} - {w.employee_profiles?.payment_account || 'No Account'}
-                          </p>
-                        </td>
-                        <td className="py-4">
-                          <span className={`px-2 py-1 rounded text-[10px] uppercase tracking-wider font-bold ${
-                            w.status === 'pending' ? 'bg-blue-500/20 text-blue-400' :
-                            w.status === 'approved' ? 'bg-green-500/20 text-green-400' :
-                            'bg-red-500/20 text-red-400'
-                          }`}>
-                            {w.status}
-                          </span>
-                        </td>
-                        <td className="py-4 text-right space-x-2">
+                          <p className="text-[10px] text-white/50">{new Date(w.created_at).toLocaleDateString()}</p>
+                        </div>
+                        <span className={`px-2 py-1 rounded text-[10px] uppercase tracking-wider font-bold ${
+                          w.status === 'pending' ? 'bg-blue-500/20 text-blue-400' :
+                          w.status === 'approved' ? 'bg-green-500/20 text-green-400' :
+                          'bg-red-500/20 text-red-400'
+                        }`}>
+                          {w.status}
+                        </span>
+                      </div>
+                      
+                      <div className="bg-black/20 p-3 rounded-xl border border-white/5">
+                        <p className="text-[#d0b06f] font-bold text-lg leading-none">RVC {w.amount_rvc}</p>
+                        <p className="text-[10px] text-white/60 mt-1">
+                          {w.employee_profiles?.payment_channels?.name || 'Unknown Channel'} - {w.employee_profiles?.payment_account || 'No Account'}
+                        </p>
+                      </div>
+
+                      {(w.status === 'pending' || (w.status === 'approved' && w.proof_url)) && (
+                        <div className="flex gap-2 justify-end mt-1">
                           {w.status === 'pending' && (
                             <>
-                              <button onClick={() => handleProcess(w.id, 'approve')} className="px-3 py-1.5 rounded-lg bg-green-500/20 hover:bg-green-500/30 text-green-400 text-xs font-semibold transition-colors">
-                                Approve
-                              </button>
-                              <button onClick={() => handleProcess(w.id, 'reject')} className="px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-400 text-xs font-semibold transition-colors">
+                              <button onClick={() => handleProcess(w.id, 'reject')} className="px-3 py-2 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 text-xs font-semibold transition-colors flex-1">
                                 Reject
+                              </button>
+                              <button onClick={() => handleProcess(w.id, 'approve')} className="px-3 py-2 rounded-lg bg-green-500/10 hover:bg-green-500/20 text-green-400 text-xs font-semibold transition-colors flex-1">
+                                Approve
                               </button>
                             </>
                           )}
                           {w.status === 'approved' && w.proof_url && (
-                            <a href={w.proof_url} target="_blank" rel="noreferrer" className="inline-block px-3 py-1.5 rounded-lg bg-[#d0b06f]/10 hover:bg-[#d0b06f]/20 text-[#d0b06f] text-xs font-semibold transition-colors">
-                              View Proof
+                            <a href={w.proof_url} target="_blank" rel="noreferrer" className="block w-full text-center px-3 py-2 rounded-lg bg-[#d0b06f]/10 hover:bg-[#d0b06f]/20 text-[#d0b06f] text-xs font-semibold transition-colors">
+                              View Transfer Proof
                             </a>
                           )}
-                        </td>
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Desktop View: Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left text-sm text-white/80">
+                  <thead className="border-b border-white/10 text-xs tracking-widest text-white/40 uppercase">
+                    <tr>
+                      <th className="pb-4 font-medium">Date</th>
+                      <th className="pb-4 font-medium">Employee</th>
+                      <th className="pb-4 font-medium">Amount & Payout Info</th>
+                      <th className="pb-4 font-medium">Status</th>
+                      <th className="pb-4 font-medium text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {withdrawals.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-white/40">No withdrawals found.</td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          )}
+                    ) : (
+                      withdrawals.map(w => (
+                        <tr key={w.id}>
+                          <td className="py-4 whitespace-nowrap">
+                            {new Date(w.created_at).toLocaleDateString()}
+                          </td>
+                          <td className="py-4">
+                            <p className="font-semibold text-white">{w.employee_profiles?.name}</p>
+                          </td>
+                          <td className="py-4">
+                            <p className="text-[#d0b06f] font-bold text-lg mb-1">RVC {w.amount_rvc}</p>
+                            <p className="text-xs text-white/60">
+                              {w.employee_profiles?.payment_channels?.name || 'Unknown Channel'} - {w.employee_profiles?.payment_account || 'No Account'}
+                            </p>
+                          </td>
+                          <td className="py-4">
+                            <span className={`px-2 py-1 rounded text-[10px] uppercase tracking-wider font-bold ${
+                              w.status === 'pending' ? 'bg-blue-500/20 text-blue-400' :
+                              w.status === 'approved' ? 'bg-green-500/20 text-green-400' :
+                              'bg-red-500/20 text-red-400'
+                            }`}>
+                              {w.status}
+                            </span>
+                          </td>
+                          <td className="py-4 text-right space-x-2">
+                            {w.status === 'pending' && (
+                              <>
+                                <button onClick={() => handleProcess(w.id, 'approve')} className="px-3 py-1.5 rounded-lg bg-green-500/20 hover:bg-green-500/30 text-green-400 text-xs font-semibold transition-colors">
+                                  Approve
+                                </button>
+                                <button onClick={() => handleProcess(w.id, 'reject')} className="px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-400 text-xs font-semibold transition-colors">
+                                  Reject
+                                </button>
+                              </>
+                            )}
+                            {w.status === 'approved' && w.proof_url && (
+                              <a href={w.proof_url} target="_blank" rel="noreferrer" className="inline-block px-3 py-1.5 rounded-lg bg-[#d0b06f]/10 hover:bg-[#d0b06f]/20 text-[#d0b06f] text-xs font-semibold transition-colors">
+                                View Proof
+                              </a>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </>
         </div>
       )}
 
