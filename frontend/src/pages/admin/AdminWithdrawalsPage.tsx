@@ -151,6 +151,7 @@ export function AdminWithdrawalsPage() {
         <div className="rounded-3xl border border-white/10 bg-white/5 p-6 sm:p-8">
           {isLoading ? (
             <p className="text-white/40">Loading...</p>
+          ) : (
             <>
               {/* Mobile View: Cards */}
               <div className="md:hidden space-y-4">
@@ -269,6 +270,7 @@ export function AdminWithdrawalsPage() {
                 </table>
               </div>
             </>
+          )}
         </div>
       )}
 
