@@ -2,9 +2,11 @@ import { Link, useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { useState } from 'react'
 import { supabase } from '../../services/supabase'
+import { useMember } from '../../context/MemberContext'
 
 export function LoginPage() {
   const navigate = useNavigate()
+  const { refreshProfile } = useMember()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [fullName, setFullName] = useState('')
@@ -63,6 +65,7 @@ export function LoginPage() {
         }
 
         setStatus('success')
+        await refreshProfile()
         navigate('/') // Redirect to dashboard
       }
     } catch (err: any) {
