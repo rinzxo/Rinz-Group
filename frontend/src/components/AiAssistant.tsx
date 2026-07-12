@@ -64,7 +64,8 @@ export function AiAssistant() {
     setIsLoading(true)
 
     try {
-      const response = await fetch('http://localhost:4000/api/assistant', {
+      const apiUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000/api';
+      const response = await fetch(`${apiUrl}/assistant`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
