@@ -13,11 +13,5 @@
     "build:backend": "npm --prefix backend run build",
     "build": "npm run build:frontend && npm run build:backend",
     "lint": "npm --prefix frontend run lint"
-  },
-  "optionalDependencies": {
-    "@esbuild/linux-x64": "^0.28.1",
-    "@rolldown/binding-linux-x64-gnu": "^1.1.5",
-    "@rollup/rollup-linux-x64-gnu": "^4.62.2",
-    "lightningcss-linux-x64-gnu": "^1.32.0"
   }
 }

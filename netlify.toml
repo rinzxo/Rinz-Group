@@ -1,0 +1,7 @@
+[build]
+  command = "npm --workspace rinzgroup-frontend run build"
+  publish = "frontend/dist"
+
+[build.environment]
+  # Bypasses the strict npm ci lockfile check which causes issues with optional native bindings (Tailwind v4 / Rolldown) on cross-platform deployments
+  NPM_FLAGS = "--no-audit --no-fund --no-package-lock"
