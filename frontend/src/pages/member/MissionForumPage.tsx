@@ -335,7 +335,7 @@ export function MissionForumPage() {
           <div ref={messagesEndRef} />
         </div>
 
-        <div className="p-4 bg-[#050607] border-t border-white/10 shrink-0">
+        <div className="p-4 pr-20 md:pr-4 bg-[#050607] border-t border-white/10 shrink-0">
           {imageFile && (
             <div className="mb-3 px-2 flex items-center justify-between bg-white/5 p-2 rounded-lg border border-white/10">
               <span className="text-xs text-white/70 truncate flex-1">{imageFile.name}</span>
@@ -372,9 +372,14 @@ export function MissionForumPage() {
             <button 
               type="submit" 
               disabled={(!newMessage.trim() && !imageFile) || isSending}
-              className="px-6 py-3 bg-[#d0b06f] hover:bg-[#d0b06f]/80 disabled:opacity-50 text-black font-semibold rounded-xl text-sm transition-colors"
+              className="p-3 bg-[#d0b06f] hover:bg-[#d0b06f]/80 disabled:opacity-50 text-black font-semibold rounded-xl transition-colors shrink-0 flex items-center justify-center"
+              title="Send Message"
             >
-              {isSending ? '...' : 'Send'}
+              {isSending ? (
+                <svg className="w-5 h-5 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>
+              ) : (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
+              )}
             </button>
           </form>
         </div>
