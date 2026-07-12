@@ -200,37 +200,61 @@ export function AdminTreasuryPage() {
                 No transactions found.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm text-white/80">
-                  <thead className="border-b border-white/10 text-[10px] tracking-widest text-white/40 uppercase">
-                    <tr>
-                      <th className="pb-4 font-medium">Date & Time</th>
-                      <th className="pb-4 font-medium">Description</th>
-                      <th className="pb-4 font-medium text-right">Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/5">
-                    {transactions.map(t => (
-                      <tr key={t.id} className="hover:bg-white/5 transition-colors">
-                        <td className="py-4">
-                          <p className="text-white">{new Date(t.created_at).toLocaleDateString()}</p>
-                          <p className="text-[10px] text-white/40">{new Date(t.created_at).toLocaleTimeString()} • by {t.creator?.name || 'Unknown'}</p>
-                        </td>
-                        <td className="py-4">
-                          <p className="text-white font-medium">{t.description}</p>
-                        </td>
-                        <td className="py-4 text-right font-mono text-base font-semibold">
+              <>
+                {/* Mobile View: Cards */}
+                <div className="md:hidden space-y-4">
+                  {transactions.map(t => (
+                    <div key={t.id} className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col gap-3">
+                      <div className="flex justify-between items-start">
+                        <div>
+                          <p className="text-white font-medium text-sm leading-tight">{t.description}</p>
+                          <p className="text-[10px] text-white/40 mt-1">{new Date(t.created_at).toLocaleString()} • by {t.creator?.name || 'Unknown'}</p>
+                        </div>
+                        <div className="text-right font-mono text-base font-semibold shrink-0 ml-4">
                           {t.transaction_type === 'INCOME' ? (
                             <span className="text-green-400">+{t.amount_rvc.toLocaleString()}</span>
                           ) : (
                             <span className="text-red-400">-{t.amount_rvc.toLocaleString()}</span>
                           )}
-                        </td>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop View: Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left text-sm text-white/80">
+                    <thead className="border-b border-white/10 text-[10px] tracking-widest text-white/40 uppercase">
+                      <tr>
+                        <th className="pb-4 font-medium">Date & Time</th>
+                        <th className="pb-4 font-medium">Description</th>
+                        <th className="pb-4 font-medium text-right">Amount</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {transactions.map(t => (
+                        <tr key={t.id} className="hover:bg-white/5 transition-colors">
+                          <td className="py-4 pr-4">
+                            <p className="text-white whitespace-nowrap">{new Date(t.created_at).toLocaleDateString()}</p>
+                            <p className="text-[10px] text-white/40 whitespace-nowrap">{new Date(t.created_at).toLocaleTimeString()} • by {t.creator?.name || 'Unknown'}</p>
+                          </td>
+                          <td className="py-4 px-2">
+                            <p className="text-white font-medium">{t.description}</p>
+                          </td>
+                          <td className="py-4 pl-4 text-right font-mono text-base font-semibold whitespace-nowrap">
+                            {t.transaction_type === 'INCOME' ? (
+                              <span className="text-green-400">+{t.amount_rvc.toLocaleString()}</span>
+                            ) : (
+                              <span className="text-red-400">-{t.amount_rvc.toLocaleString()}</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         </div>

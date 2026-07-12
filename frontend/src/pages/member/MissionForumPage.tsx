@@ -158,10 +158,10 @@ export function MissionForumPage() {
   }
 
   return (
-    <div className="h-[calc(100vh-8rem)] flex gap-6 max-w-7xl mx-auto">
+    <div className="h-[calc(100vh-8rem)] md:h-[calc(100vh-6rem)] flex flex-col lg:flex-row gap-6 max-w-7xl mx-auto overflow-y-auto lg:overflow-hidden pb-10 lg:pb-0">
       
       {/* LEFT PANEL: Mission Details & History */}
-      <div className="w-1/3 min-w-[320px] flex flex-col gap-6 overflow-y-auto pr-2 pb-8">
+      <div className="w-full lg:w-1/3 lg:min-w-[320px] flex flex-col gap-6 lg:overflow-y-auto lg:pr-2 lg:pb-8 shrink-0">
         
         <button onClick={() => navigate('/missions')} className="flex items-center gap-2 text-white/50 hover:text-white transition-colors shrink-0">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
@@ -273,8 +273,9 @@ export function MissionForumPage() {
 
       </div>
 
-      {/* RIGHT PANEL: Live Chat */}
-      <div className="flex-1 bg-black/40 border border-white/10 rounded-3xl flex flex-col overflow-hidden relative">
+      {/* RIGHT PANEL: CHAT FORUM */}
+      <div className="w-full lg:flex-1 min-h-[500px] lg:min-h-0 bg-white/5 border border-white/10 rounded-3xl flex flex-col overflow-hidden relative shadow-2xl shrink-0">
+        <div className="absolute top-0 right-0 w-64 h-64 bg-blue-500/5 blur-3xl rounded-full"></div>
         <div className="absolute top-0 left-0 w-full h-1 bg-linear-to-r from-transparent via-[#d0b06f] to-transparent opacity-30"></div>
         
         <div className="h-16 border-b border-white/10 flex items-center px-6 shrink-0 bg-[#050607]/80 backdrop-blur-md">

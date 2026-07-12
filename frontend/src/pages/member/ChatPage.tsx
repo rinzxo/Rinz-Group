@@ -180,9 +180,9 @@ export function ChatPage() {
   const selectedUser = users.find(u => u.id === selectedUserId)
 
   return (
-    <div className="h-[calc(100vh-8rem)] bg-white/5 border border-white/10 rounded-3xl flex overflow-hidden">
+    <div className="h-[calc(100vh-8rem)] md:h-[calc(100vh-6rem)] bg-white/5 border border-white/10 rounded-3xl flex overflow-hidden">
       {/* Sidebar: User List */}
-      <div className="w-1/3 min-w-[280px] max-w-sm border-r border-white/10 flex flex-col bg-[#050607]">
+      <div className={`${selectedUser ? 'hidden md:flex' : 'flex'} w-full md:w-1/3 md:min-w-[280px] md:max-w-sm border-r border-white/10 flex-col bg-[#050607]`}>
         <div className="p-4 border-b border-white/10 shrink-0">
           <h2 className="font-(--font-display) text-xl text-white">Messages</h2>
           <div className="mt-4 relative">
@@ -222,10 +222,16 @@ export function ChatPage() {
 
       {/* Main Chat Area */}
       {selectedUser ? (
-        <div className="flex-1 flex flex-col bg-black/20 relative">
+        <div className="flex-1 flex flex-col bg-black/20 relative w-full max-w-full">
           <div className="absolute top-0 left-0 w-full h-1 bg-linear-to-r from-transparent via-[#d0b06f] to-transparent opacity-30"></div>
           
-          <div className="h-16 border-b border-white/10 flex items-center px-6 shrink-0 bg-[#050607]/80 backdrop-blur-md">
+          <div className="h-16 border-b border-white/10 flex items-center px-4 md:px-6 shrink-0 bg-[#050607]/80 backdrop-blur-md gap-3 md:gap-4">
+            <button 
+              onClick={() => setSelectedUserId(null)}
+              className="md:hidden text-white/60 hover:text-white p-1"
+            >
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+            </button>
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 rounded-full bg-[#d0b06f]/20 flex items-center justify-center text-[#d0b06f] shrink-0 overflow-hidden font-bold text-xs">
                 {selectedUser.avatar_url ? <img src={selectedUser.avatar_url} className="w-full h-full object-cover" alt="" /> : selectedUser.name.charAt(0)}
@@ -314,11 +320,11 @@ export function ChatPage() {
           </div>
         </div>
       ) : (
-        <div className="flex-1 flex flex-col items-center justify-center text-white/40">
+        <div className="hidden md:flex flex-1 flex-col items-center justify-center bg-black/20 text-white/40">
           <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" className="mb-4 opacity-50">
-            <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
           </svg>
-          <p>Select a person to start messaging</p>
+          <p>Select a conversation to start chatting</p>
         </div>
       )}
     </div>

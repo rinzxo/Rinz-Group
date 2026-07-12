@@ -115,7 +115,50 @@ export function AdminDashboardPage() {
           Active Roster
         </h2>
         
-        <div className="overflow-x-auto">
+        {/* Mobile View: Cards */}
+        <div className="md:hidden space-y-4 mt-4">
+          {activeEmployees.map(emp => {
+            const seniority = getSeniority(emp.current_exp)
+            return (
+              <div key={emp.id} className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col gap-4">
+                <div className="flex justify-between items-start cursor-pointer" onClick={() => handleViewProfile(emp)}>
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-full bg-[#d0b06f]/20 flex items-center justify-center text-[#d0b06f] font-bold text-sm shrink-0 overflow-hidden">
+                      {emp.avatar_url ? <img src={emp.avatar_url} className="w-full h-full object-cover" /> : emp.name.charAt(0)}
+                    </div>
+                    <div>
+                      <p className="font-medium text-white flex items-center gap-1">
+                        {emp.name}
+                        {emp.is_approved && <VerifiedBadge className="w-4 h-4 ml-0.5" />}
+                      </p>
+                      <p className="text-xs text-white/40">{emp.email}</p>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex justify-between items-center bg-black/20 p-3 rounded-xl border border-white/5">
+                   <div>
+                     <p className={`text-xs font-bold ${seniority === 'Expert' ? 'text-[#d0b06f]' : 'text-white/80'}`}>{seniority}</p>
+                     <p className="text-[10px] text-white/40 uppercase">{emp.current_exp.toLocaleString()} EXP</p>
+                   </div>
+                   <button onClick={() => handleViewProfile(emp)} className="px-4 py-2 rounded-xl bg-[#d0b06f]/10 text-[#d0b06f] text-xs font-semibold hover:bg-[#d0b06f]/20">Details</button>
+                </div>
+                <div>
+                  <CustomSelect 
+                    value={emp.position_id || ''}
+                    onChange={(val) => handlePromote(emp.id, val)}
+                    options={[
+                      { label: '-- Unassigned --', value: '' },
+                      ...positions.map(pos => ({ label: `${pos.category} - ${pos.title}`, value: pos.id }))
+                    ]}
+                  />
+                </div>
+              </div>
+            )
+          })}
+        </div>
+
+        {/* Desktop View: Table */}
+        <div className="hidden md:block overflow-x-auto mt-4">
           <table className="w-full text-left text-sm text-white/80">
             <thead className="border-b border-white/10 text-xs tracking-widest text-white/40 uppercase">
               <tr>
@@ -149,15 +192,17 @@ export function AdminDashboardPage() {
                       <p className="text-xs text-white/40">{emp.current_exp.toLocaleString()} EXP</p>
                     </td>
                     <td className="py-4 flex gap-2 items-center">
-                      <CustomSelect 
-                        value={emp.position_id || ''}
-                        onChange={(val) => handlePromote(emp.id, val)}
-                        options={[
-                          { label: '-- Unassigned --', value: '' },
-                          ...positions.map(pos => ({ label: `${pos.category} - ${pos.title}`, value: pos.id }))
-                        ]}
-                      />
-                      <button onClick={() => handleViewProfile(emp)} className="ml-2 px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs font-semibold">View</button>
+                      <div className="flex-1">
+                        <CustomSelect 
+                          value={emp.position_id || ''}
+                          onChange={(val) => handlePromote(emp.id, val)}
+                          options={[
+                            { label: '-- Unassigned --', value: '' },
+                            ...positions.map(pos => ({ label: `${pos.category} - ${pos.title}`, value: pos.id }))
+                          ]}
+                        />
+                      </div>
+                      <button onClick={() => handleViewProfile(emp)} className="ml-2 px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs font-semibold shrink-0">View</button>
                     </td>
                   </tr>
                 )

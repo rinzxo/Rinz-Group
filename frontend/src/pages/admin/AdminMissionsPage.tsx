@@ -283,7 +283,7 @@ export function AdminMissionsPage() {
               <textarea required rows={3} value={newMission.description} onChange={e => setNewMission({...newMission, description: e.target.value})} className="w-full rounded-lg bg-black/60 border border-white/10 px-4 py-2 text-white outline-none focus:border-[#d0b06f]" />
             </div>
             
-            <div className="grid grid-cols-2 gap-4 border-t border-white/10 pt-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-white/10 pt-4">
               <div>
                 <label className="block text-xs text-white/60 mb-2">Assign To (Target Type)</label>
                 <CustomSelect 
