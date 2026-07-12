@@ -15,6 +15,9 @@
     "lint": "npm --prefix frontend run lint"
   },
   "optionalDependencies": {
-    "@rolldown/binding-linux-x64-gnu": "^1.1.5"
+    "@esbuild/linux-x64": "^0.28.1",
+    "@rolldown/binding-linux-x64-gnu": "^1.1.5",
+    "@rollup/rollup-linux-x64-gnu": "^4.62.2",
+    "lightningcss-linux-x64-gnu": "^1.32.0"
   }
 }
