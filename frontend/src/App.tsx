@@ -18,6 +18,7 @@ const NewsPage = lazy(() => import('./pages/NewsPage').then(m => ({ default: m.N
 const PeoplePage = lazy(() => import('./pages/PeoplePage').then(m => ({ default: m.PeoplePage })))
 const SiteNotFoundPage = lazy(() => import('./pages/SiteNotFoundPage').then(m => ({ default: m.SiteNotFoundPage })))
 const PartnershipApplyPage = lazy(() => import('./pages/PartnershipApplyPage').then(m => ({ default: m.PartnershipApplyPage })))
+const KitaAturDocsPage = lazy(() => import('./pages/KitaAturDocsPage').then(m => ({ default: m.KitaAturDocsPage })))
 
 function MainSiteApp() {
   const { rootDomain } = useSubdomain()
@@ -77,6 +78,7 @@ function MainSiteApp() {
                   <Route path="/news" element={<NewsPage />} />
                   <Route path="/news/:slug" element={<NewsDetailPage />} />
                   <Route path="/apply-partnership" element={<PartnershipApplyPage />} />
+                  <Route path="/panduan-kitaatur" element={<KitaAturDocsPage />} />
                   <Route path="*" element={<SiteNotFoundPage />} />
                 </Routes>
               </Suspense>

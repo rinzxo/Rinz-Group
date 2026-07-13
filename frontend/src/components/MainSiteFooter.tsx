@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { useUiText } from '../i18n/useUiText'
 
 export function MainSiteFooter() {
@@ -40,8 +41,13 @@ export function MainSiteFooter() {
           </div>
         </div>
 
-        <div className="flex flex-col gap-3 border-t border-white/10 pt-5 text-xs tracking-[0.22em] text-white/40 uppercase sm:flex-row sm:items-center sm:justify-between">
-          <span>Rinz Group</span>
+        <div className="flex flex-col gap-4 border-t border-white/10 pt-5 text-xs tracking-[0.22em] text-white/40 uppercase sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-6">
+            <span>Rinz Group</span>
+            <Link to="/panduan-kitaatur" className="hover:text-white transition-colors">
+              Panduan KitaAtur
+            </Link>
+          </div>
           <span>{strings.footerRights}</span>
         </div>
       </div>
