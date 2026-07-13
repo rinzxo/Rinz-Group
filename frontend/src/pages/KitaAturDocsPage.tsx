@@ -1,10 +1,11 @@
 import { motion } from 'framer-motion'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useUiText } from '../i18n/useUiText'
+import { getKitaAturDocs, type KitaAturDocsPayload } from '../services/docs'
 
 // CMS Structure Simulation
 // In the future, this data can be fetched from an API (e.g., Supabase/Firebase)
-const docsData = {
+export const docsData = {
   title: 'Panduan Penggunaan KitaAtur',
   description: 'Selamat datang di KitaAtur, solusi modern untuk mengelola absensi dan keuangan organisasi Anda secara transparan dan efisien. Dokumen ini akan memandu Anda memahami fitur-fitur utama yang ada di dalam aplikasi.',
   logo: '/assets/logo/RINZ.png', // Placeholder for app logo
@@ -98,14 +99,37 @@ const renderMarkdownText = (text: string) => {
 
 export function KitaAturDocsPage() {
   const { strings } = useUiText()
+  const [data, setData] = useState<KitaAturDocsPayload>(docsData)
+  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     window.scrollTo(0, 0)
-    document.title = `${docsData.title} | Rinz Group`
+    
+    getKitaAturDocs().then(fetched => {
+      if (fetched) {
+        setData(fetched)
+        document.title = `${fetched.title} | Rinz Group`
+      } else {
+        document.title = `${docsData.title} | Rinz Group`
+      }
+      setLoading(false)
+    }).catch(err => {
+      console.error(err)
+      document.title = `${docsData.title} | Rinz Group`
+      setLoading(false)
+    })
   }, [])
 
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#050607]">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-emerald-500" />
+      </div>
+    )
+  }
+
   return (
-    <div className="relative min-h-screen pt-[calc(5rem+var(--safe-area-top))] pb-20">
+    <div className="relative min-h-screen pt-[calc(5rem+var(--safe-area-top))] pb-20 bg-[#050607]">
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div className="absolute top-0 right-0 w-[800px] h-[800px] bg-emerald-500/10 blur-[120px] rounded-full translate-x-1/3 -translate-y-1/3" />
         <div className="absolute bottom-0 left-0 w-[600px] h-[600px] bg-blue-500/10 blur-[100px] rounded-full -translate-x-1/3 translate-y-1/3" />
@@ -117,14 +141,14 @@ export function KitaAturDocsPage() {
           <div className="sticky top-[calc(6rem+var(--safe-area-top))] glass-panel rounded-2xl border-white/10 p-6 bg-white/5">
             <h3 className="text-xs font-bold tracking-[0.2em] uppercase text-white/50 mb-6">Daftar Isi</h3>
             <nav className="space-y-3">
-              {docsData.sections.map((section) => (
+              {data.sections.map((section) => (
                 <a
                   key={section.id}
                   href={`#${section.id}`}
                   className="block text-sm text-white/70 hover:text-white transition-colors"
                 >
                   <span className="mr-2">{section.icon}</span>
-                  {section.title.split('. ')[1]}
+                  {section.title.split('. ')[1] || section.title}
                 </a>
               ))}
             </nav>
@@ -140,13 +164,13 @@ export function KitaAturDocsPage() {
             className="mb-12 text-center md:text-left"
           >
             <div className="inline-flex items-center justify-center p-3 glass-panel rounded-2xl border-white/10 bg-white/5 mb-6">
-              <img src={docsData.logo} alt="Logo" className="h-12 w-auto object-contain drop-shadow-lg" />
+              <img src={data.logo} alt="Logo" className="h-12 w-auto object-contain drop-shadow-lg" />
             </div>
             <h1 className="font-(--font-display) text-4xl sm:text-5xl lg:text-6xl text-white tracking-[-0.04em] mb-6">
-              {docsData.title}
+              {data.title}
             </h1>
             <p className="text-white/70 text-lg leading-relaxed max-w-2xl">
-              {docsData.description}
+              {data.description}
             </p>
           </motion.div>
 
@@ -160,7 +184,7 @@ export function KitaAturDocsPage() {
             <iframe
               width="100%"
               height="100%"
-              src={docsData.videoUrl}
+              src={data.videoUrl}
               title="YouTube video player"
               frameBorder="0"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
@@ -170,7 +194,7 @@ export function KitaAturDocsPage() {
           </motion.div>
 
           <div className="space-y-16">
-            {docsData.sections.map((section, idx) => (
+            {data.sections.map((section, idx) => (
               <motion.section
                 key={section.id}
                 id={section.id}

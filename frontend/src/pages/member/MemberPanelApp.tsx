@@ -23,6 +23,7 @@ const AdminBonusPage = lazy(() => import('../admin/AdminBonusPage').then((m) => 
 const AdminMissionsPage = lazy(() => import('../admin/AdminMissionsPage').then((m) => ({ default: m.AdminMissionsPage })))
 const AdminWithdrawalsPage = lazy(() => import('../admin/AdminWithdrawalsPage').then((m) => ({ default: m.AdminWithdrawalsPage })))
 const AdminTreasuryPage = lazy(() => import('../admin/AdminTreasuryPage').then((m) => ({ default: m.AdminTreasuryPage })))
+const AdminKitaAturDocsPage = lazy(() => import('../admin/AdminKitaAturDocsPage').then((m) => ({ default: m.AdminKitaAturDocsPage })))
 const ChatPage = lazy(() => import('./ChatPage').then((m) => ({ default: m.ChatPage })))
 const FinancePage = lazy(() => import('./FinancePage').then((m) => ({ default: m.FinancePage })))
 
@@ -52,6 +53,7 @@ export function MemberPanelApp() {
               <Route path="missions" element={<AdminMissionsPage />} />
               <Route path="withdrawals" element={<AdminWithdrawalsPage />} />
               <Route path="treasury" element={<AdminTreasuryPage />} />
+              <Route path="app-docs" element={<AdminKitaAturDocsPage />} />
               <Route path="chat" element={<ChatPage />} />
             </Route>
           </Routes>

@@ -98,9 +98,19 @@ function App() {
   return (
     <UIProvider>
       <LocaleProvider>
-        {mode === 'hub' && <MainSiteApp />}
-        {mode === 'member' && <MemberPanelApp />}
-        {mode === 'business' && <SubdomainRouter />}
+        {window.location.pathname === '/panduan-kitaatur' ? (
+          <BrowserRouter>
+            <Routes>
+              <Route path="/panduan-kitaatur" element={<KitaAturDocsPage />} />
+            </Routes>
+          </BrowserRouter>
+        ) : (
+          <>
+            {mode === 'hub' && <MainSiteApp />}
+            {mode === 'member' && <MemberPanelApp />}
+            {mode === 'business' && <SubdomainRouter />}
+          </>
+        )}
       </LocaleProvider>
     </UIProvider>
   )

@@ -47,6 +47,9 @@ export function AdminLayout() {
             <NavLink to="/admin/guides" onClick={isMobile ? closeMenu : undefined} className={({isActive}) => linkClass(isActive)}>
               Panduan Jabatan
             </NavLink>
+            <NavLink to="/admin/app-docs" onClick={isMobile ? closeMenu : undefined} className={({isActive}) => linkClass(isActive)}>
+              Panduan App (CMS)
+            </NavLink>
           </>
         )}
         <NavLink to="/admin/missions" onClick={isMobile ? closeMenu : undefined} className={({isActive}) => linkClass(isActive)}>
