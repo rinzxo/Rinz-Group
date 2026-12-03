@@ -24,12 +24,57 @@ function RoleCoordinationSvg({ role }: { role: RoleGuide }) {
   const legendY = finalH - 22
 
   return (
-    <div className="glass-panel rounded-2xl p-4 sm:p-5 overflow-x-auto">
-      <svg
-        viewBox={`0 0 760 ${finalH}`}
-        className="w-full min-w-[600px] h-auto"
-        xmlns="http://www.w3.org/2000/svg"
-      >
+    <>
+      {/* Mobile-friendly vertical coordination diagram */}
+      <div className="sm:hidden glass-panel rounded-2xl p-4 space-y-3">
+        <div className="rounded-xl border border-white/20 bg-white/[0.05] px-3 py-2.5 text-center">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-white/55">
+            Atasan / Lapor Utama
+          </div>
+          <div className="text-xs font-semibold text-white mt-0.5">{role.reportsTo}</div>
+        </div>
+
+        <div className="flex justify-center text-white/70 text-xs font-semibold">↑ Lapor Utama</div>
+
+        <div className="rounded-xl border border-white/40 bg-white/[0.12] px-3.5 py-3 text-center">
+          <div className="text-sm font-bold text-white">{role.name}</div>
+          <div className="text-xs text-white/75 mt-0.5">{role.title}</div>
+        </div>
+
+        <div className="space-y-2 pt-1">
+          {partners.map((item: CoordinationItem, idx: number) => {
+            const style =
+              item.direction === 'out'
+                ? 'border-sky-400/30 bg-sky-500/[0.08] text-sky-300'
+                : item.direction === 'in'
+                  ? 'border-emerald-400/30 bg-emerald-500/[0.08] text-emerald-300'
+                  : 'border-violet-400/30 bg-violet-500/[0.08] text-violet-300'
+            const label =
+              item.direction === 'out'
+                ? 'KIRIM / AJUKAN →'
+                : item.direction === 'in'
+                  ? '← TERIMA DARI'
+                  : '↔ 2 ARAH'
+            return (
+              <div key={item.who + idx} className={`rounded-xl border px-3 py-2.5 ${style}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-white">{item.who}</span>
+                  <span className="text-[10px] font-bold shrink-0">{label}</span>
+                </div>
+                <p className="text-xs text-white/75 mt-1">{item.what}</p>
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* Desktop / Tablet SVG graph */}
+      <div className="hidden sm:block glass-panel rounded-2xl p-4 sm:p-5 overflow-x-auto">
+        <svg
+          viewBox={`0 0 760 ${finalH}`}
+          className="w-full h-auto"
+          xmlns="http://www.w3.org/2000/svg"
+        >
         <defs>
           <marker id="g-arr-up" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#e2e8f0" />
@@ -165,7 +210,8 @@ function RoleCoordinationSvg({ role }: { role: RoleGuide }) {
           ↔ Diskusi 2 Arah
         </text>
       </svg>
-    </div>
+      </div>
+    </>
   )
 }
 
@@ -331,8 +377,8 @@ export function InternalGuidePage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#050505] text-white grid-glow">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#050505] text-white grid-glow">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6 sm:py-10">
         {/* Top Bar */}
         <header className="glass-panel rounded-2xl px-5 py-4 mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
@@ -375,9 +421,9 @@ export function InternalGuidePage() {
           </div>
         </header>
 
-        <div className="grid lg:grid-cols-[310px_minmax(0,1fr)] gap-6 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-[310px_minmax(0,1fr)] gap-6 items-start">
           {/* Sidebar */}
-          <aside className="glass-panel rounded-2xl p-4 lg:sticky lg:top-6 space-y-4">
+          <aside className="glass-panel rounded-2xl p-4 min-w-0 lg:sticky lg:top-6 space-y-4">
             <input
               type="text"
               value={search}
@@ -403,7 +449,7 @@ export function InternalGuidePage() {
               ))}
             </div>
 
-            <div className="space-y-1.5 max-h-[60vh] overflow-y-auto pr-1">
+            <div className="space-y-1.5 max-h-64 lg:max-h-[60vh] overflow-y-auto pr-1">
               <button
                 type="button"
                 onClick={() => handleSelect(MASTER_GUIDE.slug)}
@@ -445,7 +491,7 @@ export function InternalGuidePage() {
           </aside>
 
           {/* Main Content */}
-          <main className="space-y-6">
+          <main className="min-w-0 space-y-6">
             {/* Title Banner */}
             <section className="glass-panel rounded-2xl p-5 sm:p-6">
               <div className="flex flex-wrap items-center gap-2 mb-2">
