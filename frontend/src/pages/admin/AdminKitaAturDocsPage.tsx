@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react'
 import { getKitaAturDocs, updateKitaAturDocs, type KitaAturDocsPayload } from '../../services/docs'
 import { useUI } from '../../context/UIContext'
-import { docsData as defaultDocsData } from '../KitaAturDocsPage' // I will need to export docsData
 
 export function AdminKitaAturDocsPage() {
   const { showAlert } = useUI()

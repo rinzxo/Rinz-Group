@@ -19,6 +19,7 @@ const PeoplePage = lazy(() => import('./pages/PeoplePage').then(m => ({ default:
 const SiteNotFoundPage = lazy(() => import('./pages/SiteNotFoundPage').then(m => ({ default: m.SiteNotFoundPage })))
 const PartnershipApplyPage = lazy(() => import('./pages/PartnershipApplyPage').then(m => ({ default: m.PartnershipApplyPage })))
 const KitaAturDocsPage = lazy(() => import('./pages/KitaAturDocsPage').then(m => ({ default: m.KitaAturDocsPage })))
+const InternalGuidePage = lazy(() => import('./pages/InternalGuidePage').then(m => ({ default: m.InternalGuidePage })))
 
 function MainSiteApp() {
   const { rootDomain } = useSubdomain()
@@ -103,6 +104,15 @@ function App() {
             <Routes>
               <Route path="/panduan-kitaatur" element={<KitaAturDocsPage />} />
             </Routes>
+          </BrowserRouter>
+        ) : window.location.pathname.startsWith('/guide') ? (
+          <BrowserRouter>
+            <Suspense fallback={<MainHubSkeleton />}>
+              <Routes>
+                <Route path="/guide" element={<InternalGuidePage />} />
+                <Route path="/guide/:slug" element={<InternalGuidePage />} />
+              </Routes>
+            </Suspense>
           </BrowserRouter>
         ) : (
           <>

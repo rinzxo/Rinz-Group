@@ -1,6 +1,5 @@
 import { motion } from 'framer-motion'
 import { useEffect, useState } from 'react'
-import { useUiText } from '../i18n/useUiText'
 import { getKitaAturDocs, type KitaAturDocsPayload } from '../services/docs'
 
 // CMS Structure Simulation
@@ -35,6 +34,7 @@ export const docsData = {
       id: 'attendance',
       title: '3. Fitur Absensi & Kehadiran',
       icon: '📍',
+      content: '',
       subsections: [
         {
           title: 'A. Sesi Absensi & GPS',
@@ -57,6 +57,7 @@ export const docsData = {
       id: 'finance',
       title: '4. Fitur Keuangan Transparan',
       icon: '💰',
+      content: '',
       subsections: [
         {
           title: 'A. Uang Kas & Transaksi',
@@ -98,7 +99,6 @@ const renderMarkdownText = (text: string) => {
 }
 
 export function KitaAturDocsPage() {
-  const { strings } = useUiText()
   const [data, setData] = useState<KitaAturDocsPayload>(docsData)
   const [loading, setLoading] = useState(true)
 
