@@ -487,7 +487,43 @@ export function InternalGuidePage() {
                   </button>
                 </div>
                 <article className="prose prose-invert prose-sm sm:prose-base max-w-none prose-headings:font-display prose-pre:bg-black/60 prose-pre:border prose-pre:border-white/15">
-                  <ReactMarkdown>{currentMarkdown}</ReactMarkdown>
+                  <ReactMarkdown
+                    components={{
+                      pre({ node, children, ...props }) {
+                        const firstChild = node?.children?.[0] as
+                          | { properties?: { className?: string[] } }
+                          | undefined
+                        if (
+                          firstChild?.properties?.className?.some((c) =>
+                            c.includes('language-mermaid'),
+                          )
+                        ) {
+                          return <>{children}</>
+                        }
+                        return <pre {...props}>{children}</pre>
+                      },
+                      code({ className, children, ...props }) {
+                        if (className?.includes('language-mermaid')) {
+                          return activeRole ? (
+                            <div className="not-prose my-4">
+                              <RoleCoordinationSvg role={activeRole} />
+                            </div>
+                          ) : (
+                            <div className="not-prose my-4">
+                              <MasterOverviewView />
+                            </div>
+                          )
+                        }
+                        return (
+                          <code className={className} {...props}>
+                            {children}
+                          </code>
+                        )
+                      },
+                    }}
+                  >
+                    {currentMarkdown}
+                  </ReactMarkdown>
                 </article>
               </section>
             ) : isMaster ? (
