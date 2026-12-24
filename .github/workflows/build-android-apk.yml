@@ -30,9 +30,10 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install frontend dependencies
-        working-directory: frontend
-        run: npm install --no-audit --no-fund
+      - name: Install workspace dependencies (Linux native bindings)
+        run: |
+          rm -f package-lock.json frontend/package-lock.json
+          npm install --no-audit --no-fund --no-package-lock
 
       - name: Build web assets (Vite)
         working-directory: frontend
