@@ -1,4 +1,6 @@
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
+import { Capacitor } from '@capacitor/core'
+import { AndroidLogo } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../services/supabase'
 import { useMember } from '../../context/MemberContext'
@@ -294,6 +296,18 @@ export function LoginPage() {
             </p>
           )}
         </div>
+
+        {!Capacitor.isNativePlatform() && (
+          <div className="mt-5 border-t border-[#0B0B0D]/10 pt-4 text-center">
+            <Link
+              to="/download"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4B4B52] hover:text-[#0B0B0D]"
+            >
+              <AndroidLogo size={15} weight="fill" aria-hidden="true" />
+              Unduh Aplikasi Android (My Rinz Group)
+            </Link>
+          </div>
+        )}
       </div>
     </div>
   )

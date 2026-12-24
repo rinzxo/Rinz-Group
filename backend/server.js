@@ -7,7 +7,7 @@ import { GoogleGenAI } from '@google/genai'
 import { parseJagoPdfBuffer } from './services/jagoPdfParser.js'
 import { cloudinaryConfig, createCloudinarySignature, getCloudinaryPublicConfig, hasCloudinaryConfig } from './cloudinary.js'
 import { hasFirebaseConfig, messaging, missingFirebaseEnv } from './firebase.js'
-import { getObjectFromR2, hasR2Config, missingR2Env, r2Config, uploadBufferToR2 } from './r2.js'
+import { getObjectFromR2, hasR2Config, headObjectInR2, missingR2Env, putExactKeyToR2, r2Config, uploadBufferToR2 } from './r2.js'
 import {
   createOrUpdateEntry,
   createOrUpdateNews,
@@ -330,6 +330,94 @@ app.get('/api/media/file/:key', async (req, res) => {
     }
     console.error('R2 fetch error:', error)
     res.status(500).json({ error: 'Gagal mengambil file dari R2.' })
+  }
+})
+
+// ---------- ANDROID APK HOSTING ON CLOUDFLARE R2 ----------
+const APK_R2_KEY = 'releases/my-rinz-group-latest.apk'
+const apkUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 60 * 1024 * 1024 }
+})
+
+app.get('/api/app/apk-info', async (req, res) => {
+  try {
+    const head = await headObjectInR2(APK_R2_KEY)
+    const baseUrl = `${req.protocol}://${req.get('host')}`
+    if (!head) {
+      return res.json({
+        available: false,
+        filename: 'My-Rinz-Group.apk',
+        sizeBytes: 0,
+        updatedAt: null,
+        downloadUrl: `${baseUrl}/api/app/download-apk`
+      })
+    }
+    res.json({
+      available: true,
+      filename: 'My-Rinz-Group.apk',
+      sizeBytes: Number(head.ContentLength || 0),
+      updatedAt: head.LastModified ? head.LastModified.toISOString() : null,
+      downloadUrl: `${baseUrl}/api/app/download-apk`
+    })
+  } catch (error) {
+    sendError(res, error, 'Gagal memeriksa informasi APK.')
+  }
+})
+
+app.post('/api/app/upload-apk', apkUpload.single('file'), async (req, res) => {
+  try {
+    if (!hasR2Config) {
+      return res.status(503).json({ error: 'Cloudflare R2 belum dikonfigurasi.' })
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'File APK wajib disertakan.' })
+    }
+    if (!req.file.originalname.toLowerCase().endsWith('.apk')) {
+      return res.status(400).json({ error: 'Hanya file .apk yang diizinkan.' })
+    }
+
+    await putExactKeyToR2({
+      key: APK_R2_KEY,
+      buffer: req.file.buffer,
+      contentType: 'application/vnd.android.package-archive'
+    })
+
+    const baseUrl = `${req.protocol}://${req.get('host')}`
+    res.json({
+      ok: true,
+      filename: 'My-Rinz-Group.apk',
+      sizeBytes: req.file.size,
+      downloadUrl: `${baseUrl}/api/app/download-apk`
+    })
+  } catch (error) {
+    console.error('APK upload error:', error)
+    sendError(res, error, 'Gagal mengunggah file APK.')
+  }
+})
+
+app.get('/api/app/download-apk', async (_req, res) => {
+  try {
+    const obj = await getObjectFromR2(APK_R2_KEY)
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive')
+    res.setHeader('Content-Disposition', 'attachment; filename="My-Rinz-Group.apk"')
+    if (obj.ContentLength) res.setHeader('Content-Length', String(obj.ContentLength))
+    res.setHeader('Cache-Control', 'no-cache')
+    if (obj.Body && typeof obj.Body.pipe === 'function') {
+      obj.Body.pipe(res)
+    } else if (obj.Body && typeof obj.Body.transformToByteArray === 'function') {
+      const bytes = await obj.Body.transformToByteArray()
+      res.send(Buffer.from(bytes))
+    } else {
+      res.status(404).json({ error: 'File APK belum tersedia.' })
+    }
+  } catch (error) {
+    const code = error?.$metadata?.httpStatusCode
+    if (code === 404 || error?.name === 'NoSuchKey') {
+      return res.status(404).json({ error: 'File APK belum diunggah. Jalankan workflow build atau unggah APK di halaman /download.' })
+    }
+    console.error('APK download error:', error)
+    res.status(500).json({ error: 'Gagal mengunduh APK.' })
   }
 })
 

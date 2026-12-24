@@ -32,6 +32,7 @@ const TicketDetailPage = lazy(() => import('./TicketDetailPage').then((m) => ({ 
 const ErpBillingPage = lazy(() => import('./ErpBillingPage').then((m) => ({ default: m.ErpBillingPage })))
 const BoardRoomPage = lazy(() => import('./BoardRoomPage').then((m) => ({ default: m.BoardRoomPage })))
 const ClientPortalPage = lazy(() => import('../portal/ClientPortalPage').then((m) => ({ default: m.ClientPortalPage })))
+const DownloadAppPage = lazy(() => import('../DownloadAppPage').then((m) => ({ default: m.DownloadAppPage })))
 
 export function MemberPanelApp() {
   return (
@@ -40,6 +41,7 @@ export function MemberPanelApp() {
         <Suspense fallback={<MainHubSkeleton />}>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/download" element={<DownloadAppPage />} />
             <Route path="/portal" element={<ClientPortalPage />} />
             <Route element={<MemberLayout />}>
               <Route path="/" element={<DashboardPage />} />

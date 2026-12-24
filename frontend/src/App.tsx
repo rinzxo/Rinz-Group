@@ -20,6 +20,7 @@ const SiteNotFoundPage = lazy(() => import('./pages/SiteNotFoundPage').then(m =>
 const PartnershipApplyPage = lazy(() => import('./pages/PartnershipApplyPage').then(m => ({ default: m.PartnershipApplyPage })))
 const KitaAturDocsPage = lazy(() => import('./pages/KitaAturDocsPage').then(m => ({ default: m.KitaAturDocsPage })))
 const InternalGuidePage = lazy(() => import('./pages/InternalGuidePage').then(m => ({ default: m.InternalGuidePage })))
+const DownloadAppPage = lazy(() => import('./pages/DownloadAppPage').then(m => ({ default: m.DownloadAppPage })))
 
 function MainSiteApp() {
   const { rootDomain } = useSubdomain()
@@ -139,7 +140,13 @@ function App() {
       <UIProvider>
         <LocaleProvider>
           <Suspense fallback={<MainHubSkeleton />}>
-            {window.location.pathname === '/panduan-kitaatur' ? (
+            {window.location.pathname === '/download' ? (
+              <BrowserRouter>
+                <Routes>
+                  <Route path="/download" element={<DownloadAppPage />} />
+                </Routes>
+              </BrowserRouter>
+            ) : window.location.pathname === '/panduan-kitaatur' ? (
               <BrowserRouter>
                 <Routes>
                   <Route path="/panduan-kitaatur" element={<KitaAturDocsPage />} />

@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import path from 'node:path'
 import dotenv from 'dotenv'
 import { fileURLToPath } from 'node:url'
-import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3'
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3'
 
 dotenv.config({
   path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.env')
@@ -100,4 +100,38 @@ export async function getObjectFromR2(key) {
       Key: cleanKey
     })
   )
+}
+
+export async function putExactKeyToR2({ key, buffer, contentType }) {
+  if (!r2Client) {
+    throw new Error('Cloudflare R2 is not configured.')
+  }
+  const cleanKey = String(key || '').replace(/^\/+/, '')
+  if (!cleanKey || cleanKey.includes('..')) {
+    throw new Error('Invalid object key.')
+  }
+  await r2Client.send(
+    new PutObjectCommand({
+      Bucket: r2Config.bucket,
+      Key: cleanKey,
+      Body: buffer,
+      ContentType: contentType || 'application/octet-stream',
+      CacheControl: 'no-cache'
+    })
+  )
+  return { key: cleanKey }
+}
+
+export async function headObjectInR2(key) {
+  if (!r2Client) return null
+  try {
+    return await r2Client.send(
+      new HeadObjectCommand({
+        Bucket: r2Config.bucket,
+        Key: String(key || '').replace(/^\/+/, '')
+      })
+    )
+  } catch {
+    return null
+  }
 }
