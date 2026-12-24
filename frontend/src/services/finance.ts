@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core'
 import type {
   AssetPerformance,
   BankMutation,
@@ -10,6 +11,7 @@ import type {
 
 const IS_LOCAL_HOST =
   typeof window !== 'undefined' &&
+  !Capacitor.isNativePlatform() &&
   (window.location.hostname === 'localhost' || window.location.hostname.endsWith('.localhost'))
 const RAW_API_BASE = (
   IS_LOCAL_HOST

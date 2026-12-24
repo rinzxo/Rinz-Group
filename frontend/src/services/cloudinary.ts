@@ -1,5 +1,8 @@
+import { Capacitor } from '@capacitor/core'
+
 const IS_LOCAL_HOST =
   typeof window !== 'undefined' &&
+  !Capacitor.isNativePlatform() &&
   (window.location.hostname === 'localhost' || window.location.hostname.endsWith('.localhost'))
 
 function getMediaUploadEndpoint(): string {

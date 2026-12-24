@@ -1,4 +1,5 @@
 import { collection, deleteDoc, doc, getDoc, getDocs, setDoc } from 'firebase/firestore'
+import { Capacitor } from '@capacitor/core'
 import { auth, db, isAllowedAdminEmail } from '../lib/firebase'
 import { mockAdminContent, mockNewsArticles, mockPeople, mockSite } from '../data/mockSite'
 import type {
@@ -603,6 +604,7 @@ export async function uploadCloudinaryImage(
 ): Promise<CloudinaryUploadResult> {
   const isLocal =
     typeof window !== 'undefined' &&
+    !Capacitor.isNativePlatform() &&
     (window.location.hostname === 'localhost' || window.location.hostname.endsWith('.localhost'))
   const defaultBase = isLocal ? 'http://localhost:4000/api' : 'https://api.rinzgroup.biz.id/api'
   const rawBase = (import.meta.env.VITE_API_BASE_URL || defaultBase).replace(/\/$/, '')

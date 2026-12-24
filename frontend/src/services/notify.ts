@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core'
 import { supabase } from './supabase'
 
 export async function sendPushNotification(
@@ -35,6 +36,7 @@ export async function sendPushNotification(
 
     const isLocalHost =
       typeof window !== 'undefined' &&
+      !Capacitor.isNativePlatform() &&
       (window.location.hostname === 'localhost' || window.location.hostname.endsWith('.localhost'))
     const defaultApi = isLocalHost ? 'http://localhost:4000/api' : 'https://api.rinzgroup.biz.id/api'
     const apiUrl = (import.meta.env.VITE_API_BASE_URL || defaultApi).replace(/\/$/, '')
