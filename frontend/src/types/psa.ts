@@ -212,3 +212,16 @@ export const APP_ROLE_LABELS: Record<AppRole, string> = {
   delivery_staff: 'Delivery Staff',
   client: 'Client Portal',
 }
+
+
+export type CompanyBankAccount = {
+  id: string
+  label: string
+  bank_name: string
+  account_number: string
+  account_holder: string
+  notes?: string
+  is_default: boolean
+  is_active: boolean
+  created_at?: string
+}

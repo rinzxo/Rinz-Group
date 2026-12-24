@@ -1,26 +1,37 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Copy, Plus, X } from '@phosphor-icons/react'
+import { Bank, Copy, LockSimple, Plus, Star, Trash, X } from '@phosphor-icons/react'
 import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
+import { CustomSelect } from '../../components/ui/CustomSelect'
 import {
   createManualInvoice,
+  deleteCompanyBankAccount,
   fetchAccounts,
   fetchCanManageBilling,
+  fetchCompanyBankAccounts,
   fetchExternalBusinessAssets,
   fetchInvoices,
+  fetchIsMajorityDirector,
   fetchWorkExpenses,
   fetchWorkTimeLogs,
   recordInvoicePayment,
+  saveCompanyBankAccount,
+  setDefaultCompanyBank,
   updateInvoiceStatus,
 } from '../../services/psa'
 import { formatIDR } from '../../services/finance'
 import type {
   Account,
+  CompanyBankAccount,
   ExternalBusinessAsset,
   Invoice,
   WorkExpense,
   WorkTimeLog,
 } from '../../types/psa'
+
+function formatBankInstruction(acc: CompanyBankAccount): string {
+  return `${acc.bank_name} ${acc.account_number} a.n. ${acc.account_holder} (${acc.label})`
+}
 
 export function ErpBillingPage() {
   const { profile } = useMember()
@@ -59,6 +70,18 @@ export function ErpBillingPage() {
   const [payNote, setPayNote] = useState('')
   const [syncBankMutation, setSyncBankMutation] = useState(true)
   const [canManageInvoices, setCanManageInvoices] = useState(false)
+  const [isMajorityDirector, setIsMajorityDirector] = useState(false)
+  const [companyBanks, setCompanyBanks] = useState<CompanyBankAccount[]>([])
+  const [selectedBankId, setSelectedBankId] = useState('')
+  const [isBankModalOpen, setIsBankModalOpen] = useState(false)
+  const [bankForm, setBankForm] = useState({
+    label: '',
+    bank_name: '',
+    account_number: '',
+    account_holder: '',
+    notes: '',
+  })
+  const [isSavingBank, setIsSavingBank] = useState(false)
 
   useEffect(() => {
     void loadAll()
@@ -69,6 +92,7 @@ export function ErpBillingPage() {
       if (e.key === 'Escape') {
         setIsCreateOpen(false)
         setPayingInvoice(null)
+        setIsBankModalOpen(false)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -79,13 +103,15 @@ export function ErpBillingPage() {
     setIsLoading(true)
     setLoadError(null)
     try {
-      const [invs, accs, assetList, logs, exps, canBill] = await Promise.all([
+      const [invs, accs, assetList, logs, exps, canBill, isMajDir, banks] = await Promise.all([
         fetchInvoices(),
         fetchAccounts(),
         fetchExternalBusinessAssets(),
         fetchWorkTimeLogs(),
         fetchWorkExpenses(),
         fetchCanManageBilling(),
+        fetchIsMajorityDirector(),
+        fetchCompanyBankAccounts(),
       ])
       setInvoices(invs)
       setAccounts(accs)
@@ -93,6 +119,14 @@ export function ErpBillingPage() {
       setTimeLogs(logs)
       setExpenses(exps)
       setCanManageInvoices(canBill || profile?.appRole === 'finance')
+      setIsMajorityDirector(isMajDir)
+      setCompanyBanks(banks)
+      const activeBanks = banks.filter((b) => b.is_active)
+      const defaultBank = activeBanks.find((b) => b.is_default) || activeBanks[0]
+      if (defaultBank) {
+        setSelectedBankId((prev) => (prev && activeBanks.some((b) => b.id === prev) ? prev : defaultBank.id))
+        setPaymentInstructions(formatBankInstruction(defaultBank))
+      }
       if (!selectedAssetId && assetList.length > 0) setSelectedAssetId(assetList[0].id)
       if (!selectedAccountId && accs.length > 0) setSelectedAccountId(accs[0].id)
     } catch (err: any) {
@@ -289,14 +323,24 @@ export function ErpBillingPage() {
             <p className="text-xs text-[#4B4B52]">Sisa piutang</p>
           </div>
           {canManageInvoices && (
-            <button
-              type="button"
-              onClick={() => setIsCreateOpen(true)}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white hover:bg-[#27272A]"
-            >
-              <Plus size={15} weight="bold" aria-hidden="true" />
-              Buat Tagihan
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsBankModalOpen(true)}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border border-[#0B0B0D]/18 bg-white px-3.5 text-xs font-semibold text-[#0B0B0D] hover:bg-[#F6F6F5]"
+              >
+                <Bank size={15} weight="bold" aria-hidden="true" />
+                Rekening Perusahaan ({companyBanks.filter((b) => b.is_active).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsCreateOpen(true)}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white hover:bg-[#27272A]"
+              >
+                <Plus size={15} weight="bold" aria-hidden="true" />
+                Buat Tagihan
+              </button>
+            </div>
           )}
         </div>
       </header>
@@ -517,15 +561,16 @@ export function ErpBillingPage() {
       {/* MODAL BUAT TAGIHAN */}
       {isCreateOpen && (
         <div role="dialog" aria-modal="true" aria-labelledby="create-inv-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-[#0B0B0D]/12 bg-white p-6 text-[#0B0B0D] shadow-xl">
-            <div className="flex items-center justify-between">
+          <div className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-[#0B0B0D]/12 bg-white text-[#0B0B0D] shadow-xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-[#0B0B0D]/10 px-6 py-4">
               <h2 id="create-inv-title" className="text-lg font-bold">Buat Tagihan / Penarikan</h2>
               <button type="button" onClick={() => setIsCreateOpen(false)} aria-label="Tutup modal" className="flex h-9 w-9 items-center justify-center rounded-lg hover:bg-[#F6F6F5]">
                 <X size={18} weight="bold" aria-hidden="true" />
               </button>
             </div>
 
-            <div className="mt-4 inline-flex w-full rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] p-1 text-xs">
+            <div className="flex-1 overflow-y-auto px-6 py-4">
+            <div className="inline-flex w-full rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] p-1 text-xs">
               <button
                 type="button"
                 onClick={() => setBillMode('asset_share')}
@@ -656,8 +701,50 @@ export function ErpBillingPage() {
               </div>
 
               <div>
-                <label htmlFor="inv-rek" className="mb-1 block font-semibold text-[#27272A]">Rekening Tujuan Transfer</label>
-                <input id="inv-rek" value={paymentInstructions} onChange={(e) => setPaymentInstructions(e.target.value)} placeholder="mis. Bank Jago 1061xxxxxx a.n. Rinz Group" className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white" />
+                <div className="mb-1 flex items-center justify-between">
+                  <label htmlFor="inv-rek" className="font-semibold text-[#27272A]">
+                    Rekening Tujuan Transfer (Resmi Perusahaan)
+                  </label>
+                  {isMajorityDirector && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCreateOpen(false)
+                        setIsBankModalOpen(true)
+                      }}
+                      className="text-[11px] font-bold text-[#0B0B0D] underline underline-offset-2"
+                    >
+                      Atur Rekening
+                    </button>
+                  )}
+                </div>
+                {companyBanks.filter((b) => b.is_active).length > 0 ? (
+                  <CustomSelect
+                    id="inv-rek"
+                    size="sm"
+                    value={selectedBankId}
+                    onChange={(val) => {
+                      setSelectedBankId(val)
+                      const picked = companyBanks.find((b) => b.id === val)
+                      if (picked) setPaymentInstructions(formatBankInstruction(picked))
+                    }}
+                    placeholder="Pilih rekening resmi perusahaan..."
+                    options={companyBanks
+                      .filter((b) => b.is_active)
+                      .map((b) => ({
+                        value: b.id,
+                        label: `${b.label}${b.is_default ? ' (Utama)' : ''}`,
+                        sublabel: `${b.bank_name} · ${b.account_number} a.n. ${b.account_holder}`,
+                      }))}
+                  />
+                ) : (
+                  <div className="rounded-lg border border-dashed border-[#0B0B0D]/20 bg-[#F6F6F5] px-3 py-2.5 text-[11px] text-[#4B4B52]">
+                    Belum ada rekening perusahaan terdaftar.{' '}
+                    {isMajorityDirector
+                      ? 'Klik "Atur Rekening" di atas untuk menambahkan rekening resmi.'
+                      : 'Hubungi Direktur Umum / Pemegang Saham Mayoritas (>51%) untuk mendaftarkan rekening resmi.'}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-between rounded-lg bg-[#F6F6F5] px-3.5 py-2.5">
@@ -669,11 +756,175 @@ export function ErpBillingPage() {
 
               <div className="flex gap-2 pt-2">
                 <button type="button" onClick={() => setIsCreateOpen(false)} className="min-h-[42px] flex-1 rounded-lg border border-[#0B0B0D]/20 font-semibold">Batal</button>
-                <button type="submit" disabled={isSaving || computedShareAmount <= 0} className="min-h-[42px] flex-1 rounded-lg bg-[#0B0B0D] font-bold text-white disabled:opacity-45">
+                <button
+                  type="submit"
+                  disabled={
+                    isSaving ||
+                    computedShareAmount <= 0 ||
+                    companyBanks.filter((b) => b.is_active).length === 0
+                  }
+                  className="min-h-[42px] flex-1 rounded-lg bg-[#0B0B0D] font-bold text-white disabled:opacity-45"
+                >
                   {isSaving ? 'Membuat...' : 'Terbitkan Tagihan'}
                 </button>
               </div>
             </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL KELOLA REKENING PERUSAHAAN (KHUSUS DIREKTUR MAYORITAS > 51%) */}
+      {isBankModalOpen && (
+        <div role="dialog" aria-modal="true" aria-labelledby="bank-modal-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[#0B0B0D]/12 bg-white text-[#0B0B0D] shadow-xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-[#0B0B0D]/10 px-6 py-4">
+              <div>
+                <h2 id="bank-modal-title" className="text-base font-bold">Rekening Resmi Perusahaan</h2>
+                <p className="text-[11px] text-[#4B4B52]">
+                  Daftar rekening tujuan transfer yang dikunci untuk seluruh tagihan ERP.
+                </p>
+              </div>
+              <button type="button" onClick={() => setIsBankModalOpen(false)} aria-label="Tutup modal" className="flex h-9 w-9 items-center justify-center rounded-lg hover:bg-[#F6F6F5]">
+                <X size={18} weight="bold" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+              {!isMajorityDirector && (
+                <div className="flex items-start gap-2.5 rounded-lg border border-[#0B0B0D]/15 bg-[#F6F6F5] p-3.5 text-xs text-[#4B4B52]">
+                  <LockSimple size={16} weight="bold" className="mt-0.5 shrink-0 text-[#0B0B0D]" aria-hidden="true" />
+                  <span>
+                    Mode lihat saja. Penambahan atau perubahan rekening tujuan transfer hanya diizinkan untuk <strong className="text-[#0B0B0D]">Direktur Umum / Pemegang Saham Mayoritas (&gt;51%)</strong>.
+                  </span>
+                </div>
+              )}
+
+              <div className="space-y-2.5">
+                {companyBanks.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-[#0B0B0D]/18 py-8 text-center text-xs text-[#4B4B52]">
+                    Belum ada rekening perusahaan yang terdaftar.
+                  </p>
+                ) : (
+                  companyBanks.map((b) => (
+                    <div
+                      key={b.id}
+                      className="flex flex-col justify-between gap-3 rounded-lg border border-[#0B0B0D]/10 bg-[#F6F6F5]/60 p-3.5 sm:flex-row sm:items-center"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-bold text-[#0B0B0D]">{b.label}</p>
+                          {b.is_default && (
+                            <span className="rounded bg-[#0B0B0D] px-1.5 py-0.5 text-[10px] font-bold uppercase text-white">
+                              Utama
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-xs text-[#4B4B52]">
+                          {b.bank_name} · <span className="font-mono font-bold text-[#0B0B0D]">{b.account_number}</span>
+                        </p>
+                        <p className="text-[11px] text-[#4B4B52]">a.n. {b.account_holder}</p>
+                      </div>
+
+                      {isMajorityDirector && (
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {!b.is_default && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await setDefaultCompanyBank(b.id)
+                                  await loadAll()
+                                } catch (err: any) {
+                                  await showAlert(err.message, 'Error')
+                                }
+                              }}
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#0B0B0D]/15 bg-white px-2.5 text-[11px] font-semibold text-[#0B0B0D] hover:bg-[#0B0B0D] hover:text-white"
+                            >
+                              <Star size={12} weight="bold" aria-hidden="true" />
+                              Jadikan Utama
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            aria-label={`Hapus rekening ${b.label}`}
+                            onClick={async () => {
+                              try {
+                                await deleteCompanyBankAccount(b.id)
+                                await loadAll()
+                              } catch (err: any) {
+                                await showAlert(err.message, 'Error')
+                              }
+                            }}
+                            className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg border border-[#0B0B0D]/12 bg-white text-[#4B4B52] hover:border-[#991B1B]/30 hover:bg-[#FEF2F2] hover:text-[#991B1B]"
+                          >
+                            <Trash size={14} weight="bold" aria-hidden="true" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {isMajorityDirector && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault()
+                    if (!bankForm.label.trim() || !bankForm.bank_name.trim() || !bankForm.account_number.trim() || !bankForm.account_holder.trim()) return
+                    setIsSavingBank(true)
+                    try {
+                      await saveCompanyBankAccount({
+                        label: bankForm.label.trim(),
+                        bank_name: bankForm.bank_name.trim(),
+                        account_number: bankForm.account_number.trim(),
+                        account_holder: bankForm.account_holder.trim(),
+                        notes: bankForm.notes.trim(),
+                        is_default: companyBanks.length === 0,
+                        is_active: true,
+                      })
+                      setBankForm({ label: '', bank_name: '', account_number: '', account_holder: '', notes: '' })
+                      await loadAll()
+                    } catch (err: any) {
+                      await showAlert('Gagal menyimpan rekening: ' + err.message, 'Error')
+                    } finally {
+                      setIsSavingBank(false)
+                    }
+                  }}
+                  className="space-y-3 border-t border-[#0B0B0D]/10 pt-5 text-xs"
+                >
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-[#0B0B0D]">
+                    Tambah Rekening Resmi Baru
+                  </h3>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="cb-label" className="mb-1 block font-semibold text-[#4B4B52]">Label / Kantong</label>
+                      <input id="cb-label" required value={bankForm.label} onChange={(e) => setBankForm({ ...bankForm, label: e.target.value })} placeholder="mis. Kantong Bagi Hasil Aset" className="min-h-[38px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-xs focus:bg-white" />
+                    </div>
+                    <div>
+                      <label htmlFor="cb-bank" className="mb-1 block font-semibold text-[#4B4B52]">Nama Bank / E-Wallet</label>
+                      <input id="cb-bank" required value={bankForm.bank_name} onChange={(e) => setBankForm({ ...bankForm, bank_name: e.target.value })} placeholder="mis. Bank Jago / BCA" className="min-h-[38px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-xs focus:bg-white" />
+                    </div>
+                    <div>
+                      <label htmlFor="cb-num" className="mb-1 block font-semibold text-[#4B4B52]">Nomor Rekening</label>
+                      <input id="cb-num" required value={bankForm.account_number} onChange={(e) => setBankForm({ ...bankForm, account_number: e.target.value })} placeholder="mis. 106116448880" className="min-h-[38px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 font-mono text-xs focus:bg-white" />
+                    </div>
+                    <div>
+                      <label htmlFor="cb-holder" className="mb-1 block font-semibold text-[#4B4B52]">Atas Nama</label>
+                      <input id="cb-holder" required value={bankForm.account_holder} onChange={(e) => setBankForm({ ...bankForm, account_holder: e.target.value })} placeholder="mis. Rinz Group / Laksmana" className="min-h-[38px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-xs focus:bg-white" />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={isSavingBank}
+                    className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#0B0B0D] text-xs font-bold text-white hover:bg-[#27272A] disabled:opacity-45"
+                  >
+                    <Plus size={14} weight="bold" aria-hidden="true" />
+                    {isSavingBank ? 'Menyimpan...' : 'Simpan Rekening Resmi'}
+                  </button>
+                </form>
+              )}
+            </div>
           </div>
         </div>
       )}

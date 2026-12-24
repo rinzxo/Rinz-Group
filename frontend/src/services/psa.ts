@@ -1,6 +1,7 @@
 import { supabase } from './supabase'
 import type {
   Account,
+  CompanyBankAccount,
   Contract,
   ExpenseCategory,
   ExternalBusinessAsset,
@@ -388,4 +389,63 @@ export async function markInvoicePaid(invoiceId: string): Promise<string | null>
   })
   if (error) throw error
   return (data as string | null) ?? null
+}
+
+// ---------- COMPANY BANK ACCOUNTS (LOCKED TO MAJORITY DIRECTOR > 51%) ----------
+
+export async function fetchIsMajorityDirector(): Promise<boolean> {
+  const { data, error } = await supabase.rpc('is_majority_director')
+  if (error) return false
+  return Boolean(data)
+}
+
+export async function fetchCompanyBankAccounts(): Promise<CompanyBankAccount[]> {
+  const { data, error } = await supabase
+    .from('company_bank_accounts')
+    .select('*')
+    .order('is_default', { ascending: false })
+    .order('created_at', { ascending: true })
+  if (error) {
+    if (error.message.includes('does not exist') || error.code === '42P01') return []
+    throw error
+  }
+  return (data || []) as CompanyBankAccount[]
+}
+
+export async function saveCompanyBankAccount(
+  payload: Omit<CompanyBankAccount, 'id' | 'created_at'>,
+  id?: string
+): Promise<CompanyBankAccount> {
+  if (id) {
+    const { data, error } = await supabase
+      .from('company_bank_accounts')
+      .update({ ...payload, updated_at: new Date().toISOString() })
+      .eq('id', id)
+      .select()
+      .single()
+    if (error) throw error
+    return data as CompanyBankAccount
+  }
+  const { data, error } = await supabase
+    .from('company_bank_accounts')
+    .insert(payload)
+    .select()
+    .single()
+  if (error) throw error
+  return data as CompanyBankAccount
+}
+
+export async function setDefaultCompanyBank(accountId: string): Promise<void> {
+  const { error } = await supabase.rpc('set_default_company_bank', {
+    p_account_id: accountId,
+  })
+  if (error) throw error
+}
+
+export async function deleteCompanyBankAccount(accountId: string): Promise<void> {
+  const { error } = await supabase
+    .from('company_bank_accounts')
+    .delete()
+    .eq('id', accountId)
+  if (error) throw error
 }
