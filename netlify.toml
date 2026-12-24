@@ -5,3 +5,6 @@
 [build.environment]
   # Bypasses the strict npm ci lockfile check which causes issues with optional native bindings (Tailwind v4 / Rolldown) on cross-platform deployments
   NPM_FLAGS = "--no-audit --no-fund --no-package-lock"
+  # Public Vite client keys are intentionally embedded in the browser bundle
+  SECRETS_SCAN_OMIT_KEYS = "VITE_SUPABASE_URL,VITE_SUPABASE_ANON_KEY,VITE_API_BASE_URL,VITE_ROOT_DOMAIN,VITE_ADMIN_ALLOWED_EMAILS,VITE_VAPID_PUBLIC_KEY,VITE_FIREBASE_API_KEY,VITE_FIREBASE_AUTH_DOMAIN,VITE_FIREBASE_PROJECT_ID,VITE_FIREBASE_STORAGE_BUCKET,VITE_FIREBASE_MESSAGING_SENDER_ID,VITE_FIREBASE_APP_ID"
+  SECRETS_SCAN_OMIT_PATHS = "frontend/android/app/google-services.json,frontend/src/components/MainSiteFooter.tsx,firestore.rules"
