@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli'
 
 const config: CapacitorConfig = {
   appId: 'id.biz.rinzgroup.member',
-  appName: 'Rinz Group',
+  appName: 'My Rinz Group',
   webDir: 'dist',
   server: {
     url: 'https://member.rinzgroup.biz.id',
