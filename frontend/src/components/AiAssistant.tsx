@@ -73,9 +73,9 @@ export function AiAssistant() {
           history: messages.slice(1), // exclude the first greeting
           context: profile ? {
             name: profile.name,
-            level: profile.level,
+            appRole: profile.appRole,
             exp: profile.currentExp,
-            rvc: profile.totalRVC,
+            balanceIdr: profile.balanceIdr,
             position: profile.position?.title,
             category: profile.position?.category,
             availablePositions: allPositions,
@@ -83,7 +83,7 @@ export function AiAssistant() {
               title: b.title,
               status: b.status,
               rewardExp: b.rewardExp,
-              rewardRVC: b.rewardRVC,
+              rewardIdr: b.rewardIdr,
               deadline: b.deadline
             })),
             events: calendarEvents.map(e => ({

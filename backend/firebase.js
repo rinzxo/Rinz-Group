@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { applicationDefault, cert, getApps, initializeApp } from 'firebase-admin/app'
 import { getFirestore } from 'firebase-admin/firestore'
+import { getMessaging } from 'firebase-admin/messaging'
 
 dotenv.config({
   path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.env')
@@ -40,3 +41,4 @@ const app = hasFirebaseConfig
   : null
 
 export const db = app ? getFirestore(app) : null
+export const messaging = app ? getMessaging(app) : null

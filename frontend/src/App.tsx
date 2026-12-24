@@ -92,9 +92,14 @@ function MainSiteApp() {
 }
 
 import { UIProvider } from './context/UIContext'
+import { initNativeShell } from './services/nativeApp'
 
 function App() {
   const { mode } = useSubdomain()
+
+  useEffect(() => {
+    initNativeShell()
+  }, [])
 
   return (
     <UIProvider>

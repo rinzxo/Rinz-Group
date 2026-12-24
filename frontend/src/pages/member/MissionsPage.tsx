@@ -3,184 +3,215 @@ import { useNavigate } from 'react-router-dom'
 import { useMember } from '../../context/MemberContext'
 import type { JobBrief } from '../../types/member'
 
+type MissionFilter = 'all' | 'in_progress' | 'available' | 'pending_review' | 'completed'
+
 export function MissionsPage() {
   const { briefs, acceptBrief } = useMember()
   const navigate = useNavigate()
+  const [filter, setFilter] = useState<MissionFilter>('all')
 
-  const availableMissions = briefs.filter(b => b.status === 'available')
-  const inProgressMissions = briefs.filter(b => b.status === 'in_progress')
-  const pendingMissions = briefs.filter(b => b.status === 'pending_review')
-  const completedMissions = briefs.filter(b => b.status === 'completed')
+  const inProgressMissions = briefs.filter((b) => b.status === 'in_progress')
+  const availableMissions = briefs.filter((b) => b.status === 'available')
+  const pendingMissions = briefs.filter((b) => b.status === 'pending_review')
+  const completedMissions = briefs.filter((b) => b.status === 'completed')
+
+  const filterChips: { id: MissionFilter; label: string; count: number }[] = [
+    { id: 'all', label: 'Semua', count: briefs.length },
+    { id: 'in_progress', label: 'Aktif', count: inProgressMissions.length },
+    { id: 'available', label: 'Tersedia', count: availableMissions.length },
+    { id: 'pending_review', label: 'Review', count: pendingMissions.length },
+    { id: 'completed', label: 'Selesai', count: completedMissions.length },
+  ]
+
+  const visibleBriefs = filter === 'all' ? briefs : briefs.filter((b) => b.status === filter)
 
   return (
-    <div className="space-y-8 max-w-5xl mx-auto">
-      <div>
-        <h1 className="font-(--font-display) text-3xl text-white">Job Briefs & Missions</h1>
-        <p className="text-sm text-white/50 mt-2 max-w-2xl">
-          Complete assigned tasks and submit your work for review to earn EXP and RVC.
-        </p>
-      </div>
+    <div className="mx-auto max-w-[1320px] space-y-8">
+      <header className="flex flex-col gap-5 border-b border-[#0B0B0D]/10 pb-7 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight text-[#0B0B0D]">
+            Job Briefs & Missions
+          </h1>
+          <p className="mt-1.5 text-sm text-[#52525B]">
+            Selesaikan misi yang ditugaskan dan kirim hasil kerja untuk mendapatkan EXP dan insentif.
+          </p>
+        </div>
 
-      {inProgressMissions.length > 0 && (
-        <section>
-          <h2 className="text-sm font-semibold tracking-widest text-[#d0b06f] uppercase mb-4 flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-[#d0b06f] animate-pulse"></span>
-            Active Missions
-          </h2>
-          <div className="grid gap-4 md:grid-cols-2">
-            {inProgressMissions.map(mission => (
-              <MissionCard 
-                key={mission.id} 
-                mission={mission} 
-                onAction={() => navigate(`/missions/${mission.id}`)}
-                actionLabel="Enter Mission Forum"
-                isNavigable
-              />
-            ))}
-          </div>
-        </section>
-      )}
+        <div role="tablist" aria-label="Filter status misi" className="flex flex-wrap gap-2">
+          {filterChips.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              role="tab"
+              aria-selected={filter === chip.id}
+              onClick={() => setFilter(chip.id)}
+              className={`min-h-[44px] rounded-full px-4 py-2 text-xs font-semibold transition-colors ${
+                filter === chip.id
+                  ? 'bg-[#0B0B0D] text-white'
+                  : 'border border-[#0B0B0D]/12 bg-white text-[#27272A] hover:border-[#0B0B0D]/40'
+              }`}
+            >
+              {chip.label} ({chip.count})
+            </button>
+          ))}
+        </div>
+      </header>
 
-      {pendingMissions.length > 0 && (
-        <section>
-          <h2 className="text-sm font-semibold tracking-widest text-blue-400 uppercase mb-4">
-            Pending Review
-          </h2>
-          <div className="grid gap-4 md:grid-cols-2">
-            {pendingMissions.map(mission => (
-              <MissionCard 
-                key={mission.id} 
-                mission={mission} 
-                isPending
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {availableMissions.length > 0 && (
-        <section>
-          <h2 className="text-sm font-semibold tracking-widest text-white/70 uppercase mb-4">
-            Available Missions
-          </h2>
-          <div className="grid gap-4 md:grid-cols-2">
-            {availableMissions.map(mission => (
-              <MissionCard 
-                key={mission.id} 
-                mission={mission} 
-                onAction={() => acceptBrief(mission.id)}
-                actionLabel="Accept Mission"
-                isAcceptable
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {completedMissions.length > 0 && (
-        <section className="opacity-60">
-          <h2 className="text-sm font-semibold tracking-widest text-white/40 uppercase mb-4">
-            Completed
-          </h2>
-          <div className="grid gap-4 md:grid-cols-2">
-            {completedMissions.map(mission => (
-              <MissionCard key={mission.id} mission={mission} isCompleted />
-            ))}
-          </div>
-        </section>
+      {visibleBriefs.length === 0 ? (
+        <div className="rounded-[24px] border border-dashed border-[#0B0B0D]/15 bg-white p-12 text-center">
+          <p className="text-sm font-semibold text-[#0B0B0D]">
+            Tidak ada misi pada kategori ini.
+          </p>
+        </div>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {visibleBriefs.map((mission) => (
+            <MissionCard
+              key={mission.id}
+              mission={mission}
+              onEnterForum={() => navigate(`/missions/${mission.id}`)}
+              onAccept={() => void acceptBrief(mission.id)}
+            />
+          ))}
+        </div>
       )}
     </div>
   )
 }
 
-function MissionCard({ mission, onAction, actionLabel, isCompleted = false, isPending = false, isSubmittable = false, isAcceptable = false, isNavigable = false }: {
+function MissionCard({
+  mission,
+  onEnterForum,
+  onAccept,
+}: {
   mission: JobBrief
-  onAction?: (link?: string) => void
-  actionLabel?: string
-  isCompleted?: boolean
-  isPending?: boolean
-  isSubmittable?: boolean
-  isAcceptable?: boolean
-  isNavigable?: boolean
+  onEnterForum: () => void
+  onAccept: () => void
 }) {
-  const [link, setLink] = useState('')
+  const isInProgress = mission.status === 'in_progress'
+  const isCompleted = mission.status === 'completed'
+  const isPending = mission.status === 'pending_review'
+  const isAvailable = mission.status === 'available'
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (onAction) {
-      if (isSubmittable && link.trim()) {
-        onAction(link.trim())
-      } else if (!isSubmittable) {
-        onAction()
-      }
-    }
-  }
+  const statusLabel = isInProgress
+    ? 'Aktif'
+    : isPending
+      ? 'Menunggu Review'
+      : isCompleted
+        ? 'Selesai'
+        : 'Tersedia'
 
   return (
-    <div className={`p-6 rounded-3xl border transition-all ${isCompleted ? 'bg-white/2 border-white/5' : isPending ? 'bg-blue-500/5 border-blue-500/20' : 'bg-white/5 border-white/10 hover:border-[#d0b06f]/40'}`}>
-      <div className="flex justify-between items-start mb-4">
-        <div>
-          <h3 className="font-semibold text-lg text-white mb-1">{mission.title}</h3>
-          <span className="text-xs font-medium tracking-widest text-white/40 uppercase">
-            Due: {mission.deadline}
+    <article
+      className={`flex flex-col justify-between rounded-[24px] p-6 transition-all ${
+        isInProgress
+          ? 'on-dark bg-[#0B0B0D] text-white'
+          : isCompleted
+            ? 'border border-[#0B0B0D]/8 bg-white/70 text-[#52525B]'
+            : 'border border-[#0B0B0D]/8 bg-white text-[#0B0B0D]'
+      }`}
+    >
+      <div>
+        <div className="flex items-start justify-between gap-3">
+          <span
+            className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+              isInProgress
+                ? 'bg-white/15 text-white'
+                : 'bg-[#F2F2F4] text-[#0B0B0D]'
+            }`}
+          >
+            {statusLabel}
           </span>
-        </div>
-        <div className="flex flex-col items-end gap-1">
-          <span className="text-xs font-bold tracking-widest text-green-400 bg-green-400/10 px-2 py-1 rounded-md">
-            +{mission.rewardExp} EXP
-          </span>
-          <span className="text-[10px] tracking-wider text-[#d0b06f] bg-[#d0b06f]/10 px-2 py-1 rounded-md">
-            +RVC {mission.rewardRVC}
-          </span>
-        </div>
-      </div>
-      
-      <p className="text-sm text-white/60 mb-6 leading-relaxed">
-        {mission.description}
-      </p>
-
-      {isCompleted ? (
-        <div className="text-sm font-semibold text-[#d0b06f] flex items-center gap-2">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><path d="M20 6L9 17l-5-5"/></svg>
-          Mission Completed
-        </div>
-      ) : isPending ? (
-        <div className="text-sm font-semibold text-blue-400 flex flex-col gap-2">
-          <div className="flex items-center gap-2">
-            <div className="w-2 h-2 rounded-full bg-blue-400 animate-pulse"></div>
-            Pending Executive Review
+          <div className="flex items-center gap-1.5">
+            <span
+              className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                isInProgress ? 'bg-white text-[#0B0B0D]' : 'bg-[#F2F2F4] text-[#0B0B0D]'
+              }`}
+            >
+              +{mission.rewardExp} EXP
+            </span>
+            <span
+              className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                isInProgress ? 'bg-white/15 text-white' : 'bg-[#0B0B0D] text-white'
+              }`}
+            >
+              Rp {mission.rewardIdr.toLocaleString('id-ID')}
+            </span>
           </div>
-          {mission.submissionLink && (
-            <a href={mission.submissionLink} target="_blank" rel="noreferrer" className="text-xs underline opacity-80 hover:opacity-100">
-              View Submitted Work
-            </a>
+        </div>
+
+        <h2 className="mt-4 text-lg font-bold leading-snug">{mission.title}</h2>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <p
+            className={`text-xs font-medium ${
+              isInProgress ? 'text-white/65' : 'text-[#4B4B52]'
+            }`}
+          >
+            Tenggat: {mission.deadline}
+          </p>
+          {mission.ticketId && (
+            <span
+              className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                isInProgress ? 'bg-white/20 text-white' : 'bg-[#EFF6FF] text-[#1E40AF]'
+              }`}
+            >
+              Tiket PSA
+            </span>
           )}
         </div>
-      ) : isSubmittable ? (
-        <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-          <input 
-            type="url" 
-            placeholder="Paste Google Drive / Document link here..." 
-            required
-            value={link}
-            onChange={(e) => setLink(e.target.value)}
-            className="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-sm text-white outline-none focus:border-[#d0b06f] focus:ring-1 focus:ring-[#d0b06f]"
-          />
-          <button 
-            type="submit"
-            className="w-full py-3 rounded-xl bg-white/10 text-sm font-semibold text-white hover:bg-white hover:text-black transition-colors"
-          >
-            {actionLabel}
-          </button>
-        </form>
-      ) : (isAcceptable || isNavigable) ? (
-        <button 
-          onClick={() => onAction && onAction()}
-          className="w-full py-3 rounded-xl bg-[#d0b06f] text-sm font-semibold text-black hover:bg-[#d0b06f]/80 transition-colors"
+
+        <p
+          className={`mt-4 line-clamp-3 text-sm leading-relaxed ${
+            isInProgress ? 'text-white/80' : 'text-[#52525B]'
+          }`}
         >
-          {actionLabel}
-        </button>
-      ) : null}
-    </div>
+          {mission.description}
+        </p>
+      </div>
+
+      <div className="mt-6 pt-4">
+        {isInProgress && (
+          <button
+            type="button"
+            onClick={onEnterForum}
+            className="min-h-[44px] w-full rounded-full bg-white px-4 py-2.5 text-xs font-bold text-[#0B0B0D] hover:bg-white/90"
+          >
+            Buka Forum Misi
+          </button>
+        )}
+
+        {isAvailable && (
+          <button
+            type="button"
+            onClick={onAccept}
+            className="min-h-[44px] w-full rounded-full bg-[#0B0B0D] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#27272A]"
+          >
+            Ambil Misi
+          </button>
+        )}
+
+        {isPending && (
+          <div className="flex items-center justify-between rounded-2xl bg-[#F2F2F4] px-4 py-3 text-xs font-semibold text-[#0B0B0D]">
+            <span>Menunggu Review Admin</span>
+            {mission.submissionLink && (
+              <a
+                href={mission.submissionLink}
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-2"
+              >
+                Lihat Bukti
+              </a>
+            )}
+          </div>
+        )}
+
+        {isCompleted && (
+          <div className="rounded-2xl bg-[#F2F2F4] px-4 py-3 text-center text-xs font-bold text-[#0B0B0D]">
+            Misi Selesai
+          </div>
+        )}
+      </div>
+    </article>
   )
 }

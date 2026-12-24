@@ -1,17 +1,19 @@
 import { useState, useEffect, useRef } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { Link, useParams, useNavigate } from 'react-router-dom'
 import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
 import { supabase } from '../../services/supabase'
 import { uploadToCloudinary } from '../../services/cloudinary'
+import { fetchWorkTimeLogs, logWorkTime } from '../../services/psa'
 import type { MissionMessage, ObjectiveHistory } from '../../types/member'
+import type { WorkTimeLog } from '../../types/psa'
 
 export function MissionForumPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { profile, briefs, submitBrief, refreshProfile } = useMember()
   const { showAlert } = useUI()
-  const mission = briefs.find(b => b.id === id)
+  const mission = briefs.find((b) => b.id === id)
 
   const [messages, setMessages] = useState<MissionMessage[]>([])
   const [objectiveHistory, setObjectiveHistory] = useState<ObjectiveHistory[]>([])
@@ -19,23 +21,28 @@ export function MissionForumPage() {
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [isSending, setIsSending] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
-  
-  // Edit objective
+
   const [isEditingObjective, setIsEditingObjective] = useState(false)
   const [newObjectiveText, setNewObjectiveText] = useState('')
-
-  // Submit link
   const [submitLink, setSubmitLink] = useState('')
+  const [timeLogs, setTimeLogs] = useState<WorkTimeLog[]>([])
+  const [logHours, setLogHours] = useState('1')
+  const [logNote, setLogNote] = useState('')
+  const [isLoggingTime, setIsLoggingTime] = useState(false)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  const canEditObjective = profile && (profile.level >= 9 || profile.position?.category === 'C-Suite')
+  const canEditObjective =
+    profile &&
+    (profile.appRole === 'holding_admin' ||
+      profile.appRole === 'unit_lead' ||
+      profile.position?.category === 'C-Suite')
 
   useEffect(() => {
     if (id && profile) {
-      fetchMissionData()
-      
+      void fetchMissionData()
+
       const channel = supabase
         .channel(`mission_chat_${id}`)
         .on(
@@ -43,9 +50,8 @@ export function MissionForumPage() {
           { event: 'INSERT', schema: 'public', table: 'mission_messages', filter: `mission_id=eq.${id}` },
           (payload) => {
             const newMsg = payload.new as MissionMessage
-            // Fetch sender info if needed, but for real-time we might just fetch the message again or rely on profile info
             if (newMsg.sender_id !== profile.id) {
-              fetchMessages() // Safest way to get join data (employee_profiles)
+              void fetchMessages()
             }
           }
         )
@@ -53,13 +59,13 @@ export function MissionForumPage() {
           'postgres_changes',
           { event: 'INSERT', schema: 'public', table: 'mission_objective_history', filter: `mission_id=eq.${id}` },
           () => {
-            fetchHistory()
+            void fetchHistory()
           }
         )
         .subscribe()
 
       return () => {
-        supabase.removeChannel(channel)
+        void supabase.removeChannel(channel)
       }
     }
   }, [id, profile])
@@ -70,8 +76,44 @@ export function MissionForumPage() {
 
   const fetchMissionData = async () => {
     setIsLoading(true)
-    await Promise.all([fetchMessages(), fetchHistory()])
+    await Promise.all([fetchMessages(), fetchHistory(), fetchMissionTimeLogs()])
     setIsLoading(false)
+  }
+
+  const fetchMissionTimeLogs = async () => {
+    if (!id) return
+    try {
+      const logs = await fetchWorkTimeLogs({ missionId: id })
+      setTimeLogs(logs)
+    } catch {
+      // Optional table before phase 3 SQL is applied
+    }
+  }
+
+  const handleLogMissionTime = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!profile || !mission || Number(logHours) <= 0) return
+    setIsLoggingTime(true)
+    try {
+      await logWorkTime({
+        employee_id: profile.id,
+        mission_id: mission.id,
+        ticket_id: mission.ticketId || null,
+        account_id: mission.accountId || null,
+        contract_id: mission.contractId || null,
+        hours: Number(logHours),
+        is_billable: !!mission.accountId,
+        hourly_cost_idr: profile.hourlyCostIdr || 100000,
+        billable_rate_idr: mission.billableRateIdr || 250000,
+        notes: logNote.trim() || `Pengerjaan ${mission.title}`,
+      })
+      setLogNote('')
+      await fetchMissionTimeLogs()
+    } catch (err: any) {
+      await showAlert('Gagal mencatat timesheet: ' + err.message, 'Error')
+    } finally {
+      setIsLoggingTime(false)
+    }
   }
 
   const fetchMessages = async () => {
@@ -99,26 +141,28 @@ export function MissionForumPage() {
     setIsSending(true)
     const msg = newMessage.trim()
     const fileToSend = imageFile
-    
+
     try {
       let uploadedImageUrl = null
       if (fileToSend) {
         uploadedImageUrl = await uploadToCloudinary(fileToSend)
       }
 
-      const { error } = await supabase.from('mission_messages').insert([{
-        mission_id: id,
-        sender_id: profile.id,
-        content: msg || 'Sent an image',
-        image_url: uploadedImageUrl
-      }])
+      const { error } = await supabase.from('mission_messages').insert([
+        {
+          mission_id: id,
+          sender_id: profile.id,
+          content: msg || 'Sent an image',
+          image_url: uploadedImageUrl,
+        },
+      ])
 
       if (error) throw error
       setNewMessage('')
       setImageFile(null)
-      fetchMessages() // re-fetch to get new message with relations
+      await fetchMessages()
     } catch (error: any) {
-      await showAlert('Failed to send message: ' + error.message, 'Error')
+      await showAlert('Gagal mengirim pesan: ' + error.message, 'Error')
     } finally {
       setIsSending(false)
     }
@@ -127,169 +171,237 @@ export function MissionForumPage() {
   const handleUpdateObjective = async () => {
     if (!newObjectiveText.trim() || !mission || !profile) return
     setIsLoading(true)
-    
+
     try {
-      // 1. Insert into history
-      await supabase.from('mission_objective_history').insert([{
-        mission_id: mission.id,
-        old_description: mission.description,
-        changed_by: profile.id
-      }])
-      
-      // 2. Update job_brief
-      const { error } = await supabase.from('job_briefs').update({
-        description: newObjectiveText.trim()
-      }).eq('id', mission.id)
+      await supabase.from('mission_objective_history').insert([
+        {
+          mission_id: mission.id,
+          old_description: mission.description,
+          changed_by: profile.id,
+        },
+      ])
+
+      const { error } = await supabase
+        .from('job_briefs')
+        .update({ description: newObjectiveText.trim() })
+        .eq('id', mission.id)
 
       if (error) throw error
 
-      // Reload window or fetch context
       await refreshProfile()
       setIsEditingObjective(false)
-      setIsLoading(false)
     } catch (err: any) {
-      await showAlert('Error updating objective: ' + err.message, 'Update Failed')
+      await showAlert('Gagal memperbarui objektif: ' + err.message, 'Error')
+    } finally {
       setIsLoading(false)
     }
   }
 
   if (!mission) {
-    return <div className="text-white p-8">Mission not found or not accessible.</div>
+    return (
+      <div className="rounded-[24px] border border-[#0B0B0D]/10 bg-white p-8 text-sm font-medium text-[#0B0B0D]">
+        Misi tidak ditemukan atau Anda tidak memiliki akses.
+      </div>
+    )
   }
 
   return (
-    <div className="h-[calc(100vh-8rem)] md:h-[calc(100vh-6rem)] flex flex-col lg:flex-row gap-6 max-w-7xl mx-auto overflow-y-auto lg:overflow-hidden pb-10 lg:pb-0">
-      
-      {/* LEFT PANEL: Mission Details & History */}
-      <div className="w-full lg:w-1/3 lg:min-w-[320px] flex flex-col gap-6 lg:overflow-y-auto lg:pr-2 lg:pb-8 shrink-0">
-        
-        <button onClick={() => navigate('/missions')} className="flex items-center gap-2 text-white/50 hover:text-white transition-colors shrink-0">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
-          Back to Missions
+    <div className="mx-auto flex h-[calc(100vh-8rem)] max-w-[1320px] flex-col gap-6 overflow-y-auto pb-8 md:h-[calc(100vh-6rem)] lg:flex-row lg:overflow-hidden lg:pb-0">
+      {/* LEFT PANEL */}
+      <div className="flex w-full shrink-0 flex-col gap-5 lg:w-[360px] lg:overflow-y-auto lg:pr-1">
+        <button
+          type="button"
+          onClick={() => navigate('/missions')}
+          className="inline-flex min-h-[40px] w-fit items-center gap-2 rounded-full border border-[#0B0B0D]/15 bg-white px-4 py-1.5 text-xs font-semibold text-[#0B0B0D] hover:bg-[#0B0B0D] hover:text-white"
+        >
+          &lt; Kembali ke Missions
         </button>
 
-        <div className="bg-white/5 border border-white/10 rounded-3xl p-6 relative overflow-hidden shrink-0">
-          <div className="absolute top-0 right-0 w-32 h-32 bg-[#d0b06f]/10 blur-3xl rounded-full"></div>
-          
-          <h1 className="font-(--font-display) text-2xl text-white mb-2">{mission.title}</h1>
-          <div className="flex items-center gap-3 mb-6">
-            <span className="text-xs font-semibold tracking-widest text-[#d0b06f] bg-[#d0b06f]/10 px-3 py-1.5 rounded-lg uppercase">
+        <div className="rounded-[24px] border border-[#0B0B0D]/8 bg-white p-6">
+          <div className="flex items-center justify-between gap-2">
+            <span className="rounded-full bg-[#0B0B0D] px-3 py-1 text-[11px] font-bold uppercase text-white">
               {mission.status.replace('_', ' ')}
             </span>
-            <span className="text-xs text-white/50">Due: {mission.deadline}</span>
+            <span className="text-xs text-[#71717A]">Tenggat: {mission.deadline}</span>
           </div>
 
-          <div className="space-y-4">
-            <div>
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-xs font-bold tracking-widest text-white/40 uppercase flex items-center gap-2">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
-                  Current Objective
-                </h3>
-                {canEditObjective && !isEditingObjective && (
-                  <button 
-                    onClick={() => { setIsEditingObjective(true); setNewObjectiveText(mission.description || '') }} 
-                    className="flex items-center gap-1.5 px-3 py-1 bg-blue-500/10 text-blue-400 rounded-lg text-xs font-semibold hover:bg-blue-500/20 transition-colors"
-                  >
-                    Edit Objective
-                  </button>
-                )}
-              </div>
-              
-              {isEditingObjective ? (
-                <div className="space-y-3 bg-white/5 p-4 rounded-2xl border border-[#d0b06f]/20">
-                  <label className="text-xs text-white/50 mb-1 block">Update the mission objective below. A history log will be created.</label>
-                  <textarea 
-                    value={newObjectiveText}
-                    onChange={(e) => setNewObjectiveText(e.target.value)}
-                    className="w-full bg-black/60 border border-white/10 rounded-xl p-4 text-sm text-white focus:outline-none focus:border-[#d0b06f] min-h-[140px] resize-y"
-                    placeholder="Describe the objective..."
-                  />
-                  <div className="flex gap-2 justify-end pt-1">
-                    <button onClick={() => setIsEditingObjective(false)} className="px-5 py-2 rounded-xl bg-white/10 text-xs font-semibold text-white hover:bg-white/20 transition-colors">Cancel</button>
-                    <button onClick={handleUpdateObjective} className="px-5 py-2 rounded-xl bg-[#d0b06f] text-xs font-bold text-black hover:bg-[#d0b06f]/80 transition-colors shadow-[0_0_15px_rgba(208,176,111,0.3)]">Save & Update Log</button>
-                  </div>
-                </div>
-              ) : (
-                <div className="text-sm text-white/90 leading-relaxed bg-black/30 p-5 rounded-2xl border border-white/5 whitespace-pre-wrap shadow-inner">
-                  {mission.description || <span className="italic text-white/30">No objective description provided.</span>}
-                </div>
+          <h1 className="mt-4 text-xl font-bold text-[#0B0B0D]">{mission.title}</h1>
+          {mission.ticketId && (
+            <Link
+              to={`/tickets/${mission.ticketId}`}
+              className="mt-2 inline-flex items-center rounded-md bg-[#F6F6F5] px-2.5 py-1 text-xs font-bold text-[#1E40AF] hover:underline"
+            >
+              Lihat Tiket Sumber PSA
+            </Link>
+          )}
+
+          <div className="mt-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-bold text-[#52525B]">Objektif Misi</h2>
+              {canEditObjective && !isEditingObjective && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEditingObjective(true)
+                    setNewObjectiveText(mission.description || '')
+                  }}
+                  className="rounded-full bg-[#F2F2F4] px-3 py-1 text-xs font-semibold text-[#0B0B0D] hover:bg-[#0B0B0D] hover:text-white"
+                >
+                  Edit
+                </button>
               )}
             </div>
 
-            <div className="flex gap-3 pt-4 border-t border-white/10">
-              <div className="flex-1 bg-white/5 rounded-xl p-3 text-center">
-                <span className="block text-[10px] text-white/40 uppercase tracking-widest mb-1">EXP Reward</span>
-                <span className="font-bold text-green-400">+{mission.rewardExp}</span>
+            {isEditingObjective ? (
+              <div className="space-y-3">
+                <textarea
+                  value={newObjectiveText}
+                  onChange={(e) => setNewObjectiveText(e.target.value)}
+                  className="min-h-[120px] w-full rounded-xl border border-[#0B0B0D]/15 bg-[#F2F2F4] p-3 text-sm text-[#0B0B0D] focus:border-[#0B0B0D] focus:bg-white"
+                  placeholder="Tulis objektif misi..."
+                />
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingObjective(false)}
+                    className="min-h-[40px] flex-1 rounded-full border border-[#0B0B0D]/20 text-xs font-semibold text-[#0B0B0D]"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleUpdateObjective()}
+                    className="min-h-[40px] flex-1 rounded-full bg-[#0B0B0D] text-xs font-bold text-white"
+                  >
+                    Simpan
+                  </button>
+                </div>
               </div>
-              <div className="flex-1 bg-white/5 rounded-xl p-3 text-center">
-                <span className="block text-[10px] text-white/40 uppercase tracking-widest mb-1">RVC Reward</span>
-                <span className="font-bold text-[#d0b06f]">+{mission.rewardRVC}</span>
+            ) : (
+              <div className="rounded-2xl bg-[#F2F2F4] p-4 text-sm leading-relaxed whitespace-pre-wrap text-[#27272A]">
+                {mission.description || 'Belum ada deskripsi objektif.'}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3 border-t border-[#0B0B0D]/8 pt-4">
+              <div className="rounded-2xl bg-[#F2F2F4] p-3 text-center">
+                <span className="block text-[11px] text-[#71717A]">Reward EXP</span>
+                <span className="text-sm font-bold text-[#0B0B0D]">+{mission.rewardExp}</span>
+              </div>
+              <div className="rounded-2xl bg-[#0B0B0D] p-3 text-center text-white">
+                <span className="block text-[11px] text-white/65">Insentif</span>
+                <span className="text-sm font-bold">
+                  Rp {mission.rewardIdr.toLocaleString('id-ID')}
+                </span>
               </div>
             </div>
           </div>
         </div>
 
         {mission.status === 'in_progress' && (
-          <div className="bg-white/5 border border-white/10 rounded-3xl p-6 shrink-0">
-            <h3 className="text-xs font-bold tracking-widest text-white/40 uppercase mb-4">Submit Mission</h3>
-            <form onSubmit={(e) => { e.preventDefault(); submitBrief(mission.id, submitLink); navigate('/missions') }} className="space-y-3">
-              <input 
-                type="url" 
+          <div className="rounded-xl border border-[#0B0B0D]/10 bg-white p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-xs font-bold text-[#4B4B52]">Timesheet Jam Kerja</h2>
+              <span className="text-xs font-bold text-[#0B0B0D]">
+                {timeLogs.reduce((s, l) => s + Number(l.hours || 0), 0).toFixed(1)} jam
+              </span>
+            </div>
+            <form onSubmit={handleLogMissionTime} className="space-y-2.5 text-xs">
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  required
+                  aria-label="Jam kerja"
+                  value={logHours}
+                  onChange={(e) => setLogHours(e.target.value)}
+                  className="min-h-[40px] w-20 rounded-lg border border-[#0B0B0D]/15 bg-[#F6F6F5] px-2.5 text-sm font-bold"
+                />
+                <input
+                  type="text"
+                  value={logNote}
+                  onChange={(e) => setLogNote(e.target.value)}
+                  placeholder="Catatan progres..."
+                  className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-[#0B0B0D]/15 bg-[#F6F6F5] px-3 focus:bg-white"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isLoggingTime}
+                className="min-h-[38px] w-full rounded-lg border border-[#0B0B0D]/20 bg-[#F6F6F5] text-xs font-bold text-[#0B0B0D] hover:bg-[#0B0B0D] hover:text-white"
+              >
+                {isLoggingTime ? 'Menyimpan...' : 'Catat Jam ke ERP'}
+              </button>
+            </form>
+          </div>
+        )}
+
+        {mission.status === 'in_progress' && (
+          <div className="rounded-[24px] border border-[#0B0B0D]/8 bg-white p-6">
+            <h2 className="mb-3 text-xs font-bold text-[#52525B]">Kirim Hasil Misi</h2>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                void submitBrief(mission.id, submitLink)
+                navigate('/missions')
+              }}
+              className="space-y-3"
+            >
+              <label htmlFor="mission-submit-link" className="sr-only">
+                Link hasil kerja
+              </label>
+              <input
+                id="mission-submit-link"
+                type="url"
                 required
                 value={submitLink}
-                onChange={e => setSubmitLink(e.target.value)}
-                placeholder="Google Drive / Doc Link"
-                className="w-full bg-black/40 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-[#d0b06f]"
+                onChange={(e) => setSubmitLink(e.target.value)}
+                placeholder="Tempel link Google Drive / Dokumen..."
+                className="min-h-[44px] w-full rounded-xl border border-[#0B0B0D]/15 bg-[#F2F2F4] px-3.5 py-2 text-sm text-[#0B0B0D] focus:border-[#0B0B0D] focus:bg-white"
               />
-              <button type="submit" className="w-full py-3 bg-[#d0b06f] hover:bg-[#d0b06f]/80 text-black text-sm font-semibold rounded-xl transition-colors">
-                Submit Work for Review
+              <button
+                type="submit"
+                className="min-h-[44px] w-full rounded-full bg-[#0B0B0D] py-2.5 text-xs font-bold text-white hover:bg-[#27272A]"
+              >
+                Kirim untuk Review
               </button>
             </form>
           </div>
         )}
 
         {objectiveHistory.length > 0 && (
-          <div className="bg-white/5 border border-white/10 rounded-3xl p-6 shrink-0">
-            <h3 className="text-xs font-bold tracking-widest text-white/40 uppercase mb-4 flex items-center gap-2">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-              Objective History
-            </h3>
-            <div className="space-y-4">
+          <div className="rounded-[24px] border border-[#0B0B0D]/8 bg-white p-6">
+            <h2 className="mb-4 text-xs font-bold text-[#52525B]">Riwayat Perubahan Objektif</h2>
+            <div className="space-y-3">
               {objectiveHistory.map((hist) => (
-                <div key={hist.id} className="relative pl-4 border-l-2 border-white/10 pb-4 last:pb-0 last:border-0">
-                  <div className="absolute w-2 h-2 bg-[#d0b06f] rounded-full -left-[5px] top-1"></div>
-                  <div className="text-[10px] text-white/40 mb-1">
-                    Changed by {hist.employee_profiles?.name} on {new Date(hist.created_at).toLocaleDateString()}
-                  </div>
-                  <div className="text-xs text-white/60 line-through opacity-70">
-                    {hist.old_description}
-                  </div>
+                <div key={hist.id} className="border-l-2 border-[#0B0B0D]/20 pl-3">
+                  <p className="text-[11px] text-[#71717A]">
+                    {hist.employee_profiles?.name} | {new Date(hist.created_at).toLocaleDateString('id-ID')}
+                  </p>
+                  <p className="mt-0.5 text-xs text-[#52525B] line-through">{hist.old_description}</p>
                 </div>
               ))}
             </div>
           </div>
         )}
-
       </div>
 
-      {/* RIGHT PANEL: CHAT FORUM */}
-      <div className="w-full lg:flex-1 min-h-[500px] lg:min-h-0 bg-white/5 border border-white/10 rounded-3xl flex flex-col overflow-hidden relative shadow-2xl shrink-0">
-        <div className="absolute top-0 right-0 w-64 h-64 bg-blue-500/5 blur-3xl rounded-full"></div>
-        <div className="absolute top-0 left-0 w-full h-1 bg-linear-to-r from-transparent via-[#d0b06f] to-transparent opacity-30"></div>
-        
-        <div className="h-16 border-b border-white/10 flex items-center px-6 shrink-0 bg-[#050607]/80 backdrop-blur-md">
-          <h2 className="text-sm font-semibold text-white">Mission Forum</h2>
-          <span className="ml-3 text-[10px] text-green-400 bg-green-400/10 px-2 py-1 rounded-full animate-pulse">Live</span>
+      {/* RIGHT PANEL: FORUM */}
+      <div className="flex min-h-[480px] flex-1 flex-col overflow-hidden rounded-[24px] border border-[#0B0B0D]/8 bg-white lg:min-h-0">
+        <div className="flex h-16 shrink-0 items-center justify-between border-b border-[#0B0B0D]/8 px-6">
+          <h2 className="text-sm font-bold text-[#0B0B0D]">Forum Diskusi Misi</h2>
+          <span className="rounded-full bg-[#F2F2F4] px-3 py-1 text-[11px] font-bold text-[#0B0B0D]">
+            Live
+          </span>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 space-y-4">
+        <div className="flex-1 space-y-4 overflow-y-auto bg-[#F2F2F4]/40 p-5">
           {isLoading ? (
-            <p className="text-center text-white/30 text-sm">Loading forum...</p>
+            <p className="text-center text-xs text-[#71717A]">Memuat diskusi...</p>
           ) : messages.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-white/30">
-              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" className="mb-4 opacity-50"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path></svg>
-              <p>No messages yet. Start discussing this mission!</p>
+            <div className="flex h-full items-center justify-center text-sm text-[#71717A]">
+              Belum ada pesan. Mulai diskusi misi di bawah.
             </div>
           ) : (
             messages.map((msg) => {
@@ -298,34 +410,45 @@ export function MissionForumPage() {
               return (
                 <div key={msg.id} className={`flex gap-3 ${isMine ? 'flex-row-reverse' : 'flex-row'}`}>
                   {!isMine && (
-                    <div className="w-8 h-8 rounded-full bg-[#d0b06f]/20 flex items-center justify-center text-[#d0b06f] shrink-0 overflow-hidden font-bold text-xs mt-1">
-                      {msg.employee_profiles?.avatar_url ? <img src={msg.employee_profiles.avatar_url} className="w-full h-full object-cover" alt="" /> : msg.employee_profiles?.name.charAt(0)}
+                    <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#0B0B0D] text-xs font-bold text-white">
+                      {msg.employee_profiles?.avatar_url ? (
+                        <img src={msg.employee_profiles.avatar_url} className="h-full w-full object-cover" alt="" />
+                      ) : (
+                        msg.employee_profiles?.name.charAt(0)
+                      )}
                     </div>
                   )}
                   <div className={`max-w-[75%] ${isMine ? 'text-right' : 'text-left'}`}>
                     {!isMine && (
-                      <div className="flex items-baseline gap-2 mb-1">
-                        <span className="text-xs font-semibold text-white/80">{msg.employee_profiles?.name}</span>
-                        <span className="text-[9px] text-[#d0b06f] uppercase tracking-widest">{posTitle}</span>
+                      <div className="mb-1 flex items-baseline gap-2">
+                        <span className="text-xs font-bold text-[#0B0B0D]">
+                          {msg.employee_profiles?.name}
+                        </span>
+                        <span className="text-[10px] font-medium text-[#71717A]">{posTitle}</span>
                       </div>
                     )}
-                    
-                    <div className={`inline-block rounded-2xl px-4 py-2.5 text-sm ${
-                      isMine 
-                        ? 'bg-[#d0b06f] text-black rounded-tr-sm' 
-                        : 'bg-white/10 text-white rounded-tl-sm border border-white/5'
-                    }`}>
+
+                    <div
+                      className={`inline-block rounded-2xl px-4 py-2.5 text-sm ${
+                        isMine
+                          ? 'rounded-tr-sm bg-[#0B0B0D] text-white'
+                          : 'rounded-tl-sm border border-[#0B0B0D]/8 bg-white text-[#0B0B0D]'
+                      }`}
+                    >
                       {msg.image_url && (
-                        <div className="mb-2 -mx-2 -mt-1 rounded-xl overflow-hidden">
+                        <div className="-mx-2 -mt-1 mb-2 overflow-hidden rounded-xl">
                           <a href={msg.image_url} target="_blank" rel="noreferrer">
-                            <img src={msg.image_url} alt="Attachment" className="max-w-full max-h-64 object-cover" />
+                            <img src={msg.image_url} alt="Lampiran" className="max-h-64 max-w-full object-cover" />
                           </a>
                         </div>
                       )}
-                      {msg.content !== 'Sent an image' && <div className={isMine ? 'text-right' : 'text-left'}>{msg.content}</div>}
+                      {msg.content !== 'Sent an image' && <div>{msg.content}</div>}
                     </div>
-                    <div className={`text-[9px] mt-1 ${isMine ? 'text-right' : 'text-left'} text-white/30`}>
-                      {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    <div className="mt-1 text-[10px] text-[#71717A]">
+                      {new Date(msg.created_at).toLocaleTimeString('id-ID', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
                     </div>
                   </div>
                 </div>
@@ -335,51 +458,56 @@ export function MissionForumPage() {
           <div ref={messagesEndRef} />
         </div>
 
-        <div className="p-4 pr-20 md:pr-4 bg-[#050607] border-t border-white/10 shrink-0">
+        <div className="shrink-0 border-t border-[#0B0B0D]/8 bg-white p-4">
           {imageFile && (
-            <div className="mb-3 px-2 flex items-center justify-between bg-white/5 p-2 rounded-lg border border-white/10">
-              <span className="text-xs text-white/70 truncate flex-1">{imageFile.name}</span>
-              <button onClick={() => setImageFile(null)} className="text-white/40 hover:text-red-400">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+            <div className="mb-2 flex items-center justify-between rounded-xl bg-[#F2F2F4] px-3 py-2 text-xs text-[#0B0B0D]">
+              <span className="truncate">{imageFile.name}</span>
+              <button
+                type="button"
+                onClick={() => setImageFile(null)}
+                className="ml-2 font-bold text-[#52525B] hover:text-[#0B0B0D]"
+              >
+                Hapus
               </button>
             </div>
           )}
           <form onSubmit={handleSendMessage} className="flex gap-2">
-            <input 
-              type="file" 
-              accept="image/*" 
-              className="hidden" 
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
               ref={fileInputRef}
-              onChange={e => {
-                if (e.target.files && e.target.files[0]) setImageFile(e.target.files[0])
+              onChange={(e) => {
+                if (e.target.files?.[0]) setImageFile(e.target.files[0])
               }}
             />
-            <button 
-              type="button" 
+            <button
+              type="button"
+              aria-label="Lampirkan gambar"
               onClick={() => fileInputRef.current?.click()}
-              className="p-3 bg-white/5 border border-white/10 rounded-xl text-white/50 hover:text-[#d0b06f] hover:border-[#d0b06f]/50 transition-colors"
-              title="Attach Image"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-[#0B0B0D]/15 bg-[#F2F2F4] text-[#0B0B0D] hover:bg-[#0B0B0D] hover:text-white"
             >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path></svg>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+              </svg>
             </button>
+            <label htmlFor="forum-message-input" className="sr-only">
+              Tulis pesan forum
+            </label>
             <input
+              id="forum-message-input"
               type="text"
               value={newMessage}
-              onChange={e => setNewMessage(e.target.value)}
-              placeholder="Discuss this mission..."
-              className="flex-1 bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-[#d0b06f]"
+              onChange={(e) => setNewMessage(e.target.value)}
+              placeholder="Tulis pesan diskusi..."
+              className="min-h-[44px] flex-1 rounded-full border border-[#0B0B0D]/15 bg-[#F2F2F4] px-4 py-2 text-sm text-[#0B0B0D] focus:border-[#0B0B0D] focus:bg-white"
             />
-            <button 
-              type="submit" 
+            <button
+              type="submit"
               disabled={(!newMessage.trim() && !imageFile) || isSending}
-              className="p-3 bg-[#d0b06f] hover:bg-[#d0b06f]/80 disabled:opacity-50 text-black font-semibold rounded-xl transition-colors shrink-0 flex items-center justify-center"
-              title="Send Message"
+              className="min-h-[44px] rounded-full bg-[#0B0B0D] px-5 text-xs font-bold text-white hover:bg-[#27272A] disabled:opacity-50"
             >
-              {isSending ? (
-                <svg className="w-5 h-5 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>
-              ) : (
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
-              )}
+              {isSending ? '...' : 'Kirim'}
             </button>
           </form>
         </div>

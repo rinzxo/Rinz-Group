@@ -1,185 +1,300 @@
-import { Link, useNavigate } from 'react-router-dom'
-import { motion } from 'framer-motion'
-import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
 import { supabase } from '../../services/supabase'
 import { useMember } from '../../context/MemberContext'
+
+type AuthMode = 'login' | 'register' | 'forgot' | 'recovery'
 
 export function LoginPage() {
   const navigate = useNavigate()
   const { refreshProfile } = useMember()
+  const [mode, setMode] = useState<AuthMode>('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [fullName, setFullName] = useState('')
-  const [isRegister, setIsRegister] = useState(false)
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle')
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null)
+
+  useEffect(() => {
+    const hash = window.location.hash
+    const search = window.location.search
+    if (hash.includes('type=recovery') || search.includes('type=recovery')) {
+      setMode('recovery')
+    }
+
+    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setMode('recovery')
+        setFeedbackMsg(null)
+        setStatus('idle')
+      }
+    })
+
+    return () => {
+      sub.subscription.unsubscribe()
+    }
+  }, [])
+
+  const switchMode = (next: AuthMode) => {
+    setMode(next)
+    setFeedbackMsg(null)
+    setStatus('idle')
+    setPassword('')
+    setConfirmPassword('')
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setStatus('loading')
-    setErrorMsg(null)
+    setFeedbackMsg(null)
 
     try {
-      if (isRegister) {
-        // Register Mode
-        const { error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: {
-              name: fullName
-            }
-          }
-        })
+      if (mode === 'forgot') {
+        const redirectTo = `${window.location.origin}/login?type=recovery`
+        const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo })
+        if (error) throw error
+        setStatus('success')
+        setFeedbackMsg(
+          'Tautan reset password telah dikirim ke email Anda. Periksa inbox atau folder spam.'
+        )
+        return
+      }
 
+      if (mode === 'recovery') {
+        if (password.length < 6) {
+          throw new Error('Password baru minimal 6 karakter.')
+        }
+        if (password !== confirmPassword) {
+          throw new Error('Konfirmasi password tidak cocok.')
+        }
+        const { error } = await supabase.auth.updateUser({ password })
+        if (error) throw error
+        await supabase.auth.signOut()
+        setStatus('success')
+        setMode('login')
+        setPassword('')
+        setConfirmPassword('')
+        setFeedbackMsg('Password berhasil diperbarui. Silakan masuk dengan password baru Anda.')
+        return
+      }
+
+      if (mode === 'register') {
+        const { error } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+          options: { data: { name: fullName.trim() } },
+        })
         if (error) throw error
 
         setStatus('success')
-        setIsRegister(false)
-        setErrorMsg('Registration successful. Please wait for Admin approval to login.')
+        setMode('login')
+        setFeedbackMsg('Pendaftaran berhasil. Menunggu persetujuan Admin sebelum bisa login.')
         setEmail('')
         setPassword('')
-      } else {
-        // Login Mode
-        const { data, error } = await supabase.auth.signInWithPassword({
-          email,
-          password,
-        })
-
-        if (error) throw error
-
-        // Check approval status
-        const { data: profileData, error: profileError } = await supabase
-          .from('employee_profiles')
-          .select('is_approved')
-          .eq('id', data.user.id)
-          .single()
-
-        if (profileError) {
-           throw new Error('Profile lookup failed. Contact admin.')
-        }
-
-        if (!profileData?.is_approved) {
-           await supabase.auth.signOut()
-           throw new Error('Akses ditolak: Akun Anda sedang menunggu persetujuan dari Pemilik Perusahaan.')
-        }
-
-        setStatus('success')
-        await refreshProfile()
-        navigate('/') // Redirect to dashboard
+        return
       }
-    } catch (err: any) {
-      console.error(err)
-      setErrorMsg(err.message || 'Authentication failed')
+
+      // Login
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      })
+      if (error) throw error
+
+      const { data: profileData, error: profileError } = await supabase
+        .from('employee_profiles')
+        .select('is_approved')
+        .eq('id', data.user.id)
+        .single()
+
+      if (profileError) {
+        throw new Error('Gagal membaca profil akun. Hubungi administrator.')
+      }
+
+      if (!profileData?.is_approved) {
+        await supabase.auth.signOut()
+        throw new Error('Akses ditolak: Akun Anda sedang menunggu persetujuan dari Pemilik Perusahaan.')
+      }
+
+      setStatus('success')
+      await refreshProfile()
+      navigate('/')
+    } catch (err: unknown) {
+      setFeedbackMsg(err instanceof Error ? err.message : 'Autentikasi gagal.')
       setStatus('error')
     }
   }
 
+  const heading =
+    mode === 'register'
+      ? 'Buat Akun Member'
+      : mode === 'forgot'
+        ? 'Reset Password'
+        : mode === 'recovery'
+          ? 'Buat Password Baru'
+          : 'Rinz Member Portal'
+
+  const subtitle =
+    mode === 'register'
+      ? 'Daftarkan akun karyawan Rinz Group'
+      : mode === 'forgot'
+        ? 'Masukkan email akun untuk menerima tautan reset password'
+        : mode === 'recovery'
+          ? 'Masukkan password baru untuk akun Anda'
+          : 'Masuk ke ruang kerja internal Rinz Group'
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#0a0c0e] px-6">
-      <div className="pointer-events-none fixed inset-0 grid-glow opacity-30" />
-      
-      <motion.div 
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.5 }}
-        className="relative w-full max-w-md rounded-[32px] border border-white/10 bg-white/2 p-8 sm:p-12 shadow-2xl backdrop-blur-md"
-      >
-        <div className="mb-10 text-center">
-          <h1 className="font-(--font-display) text-3xl tracking-[-0.02em] text-white">
-            {isRegister ? 'Register Account' : 'Rinz Member Portal'}
-          </h1>
-          <p className="mt-2 text-sm text-white/60">
-            {isRegister ? 'Create an employee account' : 'Sign in to your employee account'}
-          </p>
+    <div className="finance-workbench flex min-h-screen items-center justify-center bg-[#F6F6F5] px-5 py-10 text-[#0B0B0D]">
+      <div className="w-full max-w-md rounded-xl border border-[#0B0B0D]/12 bg-white p-8 sm:p-9">
+        <div className="mb-7 flex flex-col items-center text-center">
+          <img
+            src="/assets/logo/RINZ.png"
+            alt="Rinz Group"
+            width={40}
+            height={40}
+            className="mb-4 h-10 w-10 object-contain"
+          />
+          <h1 className="text-2xl font-bold tracking-tight text-[#0B0B0D]">{heading}</h1>
+          <p className="mt-1.5 text-xs text-[#4B4B52]">{subtitle}</p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5">
-          {errorMsg && (
-            <div className={`rounded-xl border p-4 text-sm ${status === 'success' ? 'border-green-500/20 bg-green-500/10 text-green-200' : 'border-red-500/20 bg-red-500/10 text-red-200'}`}>
-              {errorMsg}
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {feedbackMsg && (
+            <div
+              role="alert"
+              className={`rounded-lg border p-3.5 text-xs font-medium ${
+                status === 'success'
+                  ? 'border-[#0B0B0D]/15 bg-[#F6F6F5] text-[#0B0B0D]'
+                  : 'border-[#0B0B0D] bg-[#0B0B0D] text-white'
+              }`}
+            >
+              {feedbackMsg}
             </div>
           )}
 
-          {isRegister && (
+          {mode === 'register' && (
             <div>
-              <label className="mb-2 block text-xs font-medium tracking-widest text-white/60 uppercase">
-                Full Name
+              <label htmlFor="login-fullname" className="mb-1.5 block text-xs font-semibold text-[#27272A]">
+                Nama Lengkap
               </label>
               <input
+                id="login-fullname"
                 type="text"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 required
-                placeholder="John Doe"
-                className="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-sm text-white placeholder-white/30 outline-none transition-colors focus:border-[#d0b06f] focus:bg-black/60"
+                placeholder="Nama lengkap Anda"
+                className="min-h-[44px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3.5 py-2 text-sm text-[#0B0B0D] placeholder:text-[#4B4B52] focus:border-[#0B0B0D] focus:bg-white"
               />
             </div>
           )}
 
-          <div>
-            <label className="mb-2 block text-xs font-medium tracking-widest text-white/60 uppercase">
-              Email Address
-            </label>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              placeholder="employee@gmail.com"
-              className="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-sm text-white placeholder-white/30 outline-none transition-colors focus:border-[#d0b06f] focus:bg-black/60"
-            />
-          </div>
-          <div>
-            <label className="mb-2 block text-xs font-medium tracking-widest text-white/60 uppercase">
-              Password
-            </label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              placeholder="••••••••"
-              className="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-sm text-white placeholder-white/30 outline-none transition-colors focus:border-[#d0b06f] focus:bg-black/60"
-            />
-          </div>
-
-          {!isRegister && (
-            <div className="flex items-center justify-between pt-2">
-              <label className="flex items-center gap-2 text-sm text-white/60">
-                <input type="checkbox" className="rounded border-white/20 bg-transparent text-[#d0b06f]" />
-                Remember me
+          {mode !== 'recovery' && (
+            <div>
+              <label htmlFor="login-email" className="mb-1.5 block text-xs font-semibold text-[#27272A]">
+                Email
               </label>
-              <Link to="#" className="text-sm text-[#d0b06f] hover:underline">
-                Forgot password?
-              </Link>
+              <input
+                id="login-email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+                placeholder="nama@gmail.com"
+                className="min-h-[44px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3.5 py-2 text-sm text-[#0B0B0D] placeholder:text-[#4B4B52] focus:border-[#0B0B0D] focus:bg-white"
+              />
+            </div>
+          )}
+
+          {mode !== 'forgot' && (
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label htmlFor="login-password" className="text-xs font-semibold text-[#27272A]">
+                  {mode === 'recovery' ? 'Password Baru' : 'Password'}
+                </label>
+                {mode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={() => switchMode('forgot')}
+                    className="text-xs font-semibold text-[#4B4B52] underline underline-offset-2 hover:text-[#0B0B0D]"
+                  >
+                    Lupa password?
+                  </button>
+                )}
+              </div>
+              <input
+                id="login-password"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                placeholder={mode === 'recovery' ? 'Minimal 6 karakter' : 'Masukkan password'}
+                className="min-h-[44px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3.5 py-2 text-sm text-[#0B0B0D] placeholder:text-[#4B4B52] focus:border-[#0B0B0D] focus:bg-white"
+              />
+            </div>
+          )}
+
+          {mode === 'recovery' && (
+            <div>
+              <label htmlFor="login-confirm-password" className="mb-1.5 block text-xs font-semibold text-[#27272A]">
+                Konfirmasi Password Baru
+              </label>
+              <input
+                id="login-confirm-password"
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                required
+                placeholder="Ulangi password baru"
+                className="min-h-[44px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3.5 py-2 text-sm text-[#0B0B0D] placeholder:text-[#4B4B52] focus:border-[#0B0B0D] focus:bg-white"
+              />
             </div>
           )}
 
           <button
             type="submit"
             disabled={status === 'loading'}
-            className="mt-6 w-full rounded-xl bg-white px-4 py-3.5 text-sm font-semibold tracking-widest text-black uppercase transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+            className="mt-2 min-h-[46px] w-full rounded-lg bg-[#0B0B0D] px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-[#27272A] disabled:opacity-45"
           >
-            {status === 'loading' ? 'Processing...' : isRegister ? 'Register' : 'Sign In'}
+            {status === 'loading'
+              ? 'Memproses...'
+              : mode === 'register'
+                ? 'Daftar Akun'
+                : mode === 'forgot'
+                  ? 'Kirim Tautan Reset'
+                  : mode === 'recovery'
+                    ? 'Simpan Password Baru'
+                    : 'Masuk'}
           </button>
         </form>
 
-        <div className="mt-8 text-center">
-          <p className="text-sm text-white/60">
-            {isRegister ? 'Already have an account?' : "Don't have an account?"}{' '}
-            <button 
-              onClick={() => {
-                setIsRegister(!isRegister)
-                setErrorMsg(null)
-              }} 
-              className="text-[#d0b06f] hover:underline"
-            >
-              {isRegister ? 'Sign In' : 'Register Here'}
-            </button>
-          </p>
+        <div className="mt-6 text-center text-xs text-[#4B4B52]">
+          {mode === 'login' ? (
+            <p>
+              Belum punya akun?{' '}
+              <button
+                type="button"
+                onClick={() => switchMode('register')}
+                className="font-bold text-[#0B0B0D] underline underline-offset-2"
+              >
+                Daftar di sini
+              </button>
+            </p>
+          ) : (
+            <p>
+              Sudah ingat password?{' '}
+              <button
+                type="button"
+                onClick={() => switchMode('login')}
+                className="font-bold text-[#0B0B0D] underline underline-offset-2"
+              >
+                Kembali ke Login
+              </button>
+            </p>
+          )}
         </div>
-      </motion.div>
+      </div>
     </div>
   )
 }

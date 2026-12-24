@@ -1,25 +1,32 @@
-const CLOUD_NAME = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME;
-const UPLOAD_PRESET = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET;
+const IS_LOCAL_HOST =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname.endsWith('.localhost'))
 
-export async function uploadToCloudinary(file: File): Promise<string> {
-  if (!CLOUD_NAME || !UPLOAD_PRESET) {
-    throw new Error("Cloudinary configuration is missing");
-  }
+function getMediaUploadEndpoint(): string {
+  const defaultBase = IS_LOCAL_HOST
+    ? 'http://localhost:4000/api'
+    : 'https://api.rinzgroup.biz.id/api'
+  const raw = (import.meta.env.VITE_API_BASE_URL || defaultBase).replace(/\/$/, '')
+  const apiBase = raw.endsWith('/api') ? raw : `${raw}/api`
+  return `${apiBase}/media/upload`
+}
 
-  const formData = new FormData();
-  formData.append("file", file);
-  formData.append("upload_preset", UPLOAD_PRESET);
+// Uploads media to Cloudflare R2 via Rinz Group API (kept export name for caller compatibility)
+export async function uploadToCloudinary(file: File, folder = 'uploads'): Promise<string> {
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('folder', folder)
 
-  const response = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`, {
-    method: "POST",
+  const response = await fetch(getMediaUploadEndpoint(), {
+    method: 'POST',
     body: formData,
-  });
+  })
 
   if (!response.ok) {
-    const errorData = await response.json();
-    throw new Error(errorData.error?.message || "Failed to upload image");
+    const errorData = await response.json().catch(() => ({}))
+    throw new Error(errorData.error || errorData.message || 'Gagal mengunggah file ke Cloudflare R2')
   }
 
-  const data = await response.json();
-  return data.secure_url;
+  const data = await response.json()
+  return data.url || data.secure_url
 }

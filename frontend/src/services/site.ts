@@ -589,15 +589,6 @@ type CloudinarySignaturePayload = {
   timestamp?: number
 }
 
-type CloudinarySignatureResponse = {
-  cloudName: string
-  apiKey: string
-  folder: string
-  timestamp: string
-  publicId: string
-  signature: string
-}
-
 export type CloudinaryUploadResult = {
   public_id: string
   secure_url: string
@@ -606,83 +597,39 @@ export type CloudinaryUploadResult = {
   original_filename?: string
 }
 
-const CLOUDINARY_CLOUD_NAME = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME ?? 'demo'
-const CLOUDINARY_UPLOAD_PRESET = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET ?? ''
-
-async function requestCloudinarySignature(payload: CloudinarySignaturePayload): Promise<CloudinarySignatureResponse> {
-  return requestJson<CloudinarySignatureResponse>('/admin/media/signature', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
-}
-
 export async function uploadCloudinaryImage(
   file: File,
   options?: CloudinarySignaturePayload,
 ): Promise<CloudinaryUploadResult> {
-  if (CLOUDINARY_UPLOAD_PRESET) {
-    const formData = new FormData()
-    formData.append('file', file)
-    formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET)
+  const isLocal =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname.endsWith('.localhost'))
+  const defaultBase = isLocal ? 'http://localhost:4000/api' : 'https://api.rinzgroup.biz.id/api'
+  const rawBase = (import.meta.env.VITE_API_BASE_URL || defaultBase).replace(/\/$/, '')
+  const apiBase = rawBase.endsWith('/api') ? rawBase : `${rawBase}/api`
 
-    const folder = options?.folder?.trim()
-    const publicId = options?.public_id?.trim()
-
-    if (folder) {
-      formData.append('folder', folder)
-    }
-
-    if (publicId) {
-      formData.append('public_id', publicId)
-    }
-
-    const response = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD_NAME}/image/upload`, {
-      method: 'POST',
-      body: formData,
-    })
-
-    if (!response.ok) {
-      throw new Error(`Cloudinary upload failed with status ${response.status}`)
-    }
-
-    return (await response.json()) as CloudinaryUploadResult
-  }
-
-  const timestamp = options?.timestamp ?? Math.floor(Date.now() / 1000)
-  const signaturePayload: CloudinarySignaturePayload = {
-    folder: options?.folder,
-    public_id: options?.public_id,
-    overwrite: options?.overwrite ?? true,
-    timestamp,
-  }
-
-  const signature = await requestCloudinarySignature(signaturePayload)
-  const uploadUrl = `https://api.cloudinary.com/v1_1/${signature.cloudName}/image/upload`
   const formData = new FormData()
-
   formData.append('file', file)
-  formData.append('api_key', signature.apiKey)
-  formData.append('timestamp', signature.timestamp)
-  formData.append('signature', signature.signature)
-
-  if (signature.folder) {
-    formData.append('folder', signature.folder)
+  if (options?.folder?.trim()) {
+    formData.append('folder', options.folder.trim())
   }
 
-  if (signature.publicId) {
-    formData.append('public_id', signature.publicId)
-  }
-
-  const response = await fetch(uploadUrl, {
+  const response = await fetch(`${apiBase}/media/upload`, {
     method: 'POST',
     body: formData,
   })
 
   if (!response.ok) {
-    throw new Error(`Cloudinary upload failed with status ${response.status}`)
+    const err = await response.json().catch(() => ({}))
+    throw new Error(err.error || err.message || `R2 upload failed with status ${response.status}`)
   }
 
-  return (await response.json()) as CloudinaryUploadResult
+  const data = await response.json()
+  return {
+    public_id: data.url || data.secure_url,
+    secure_url: data.url || data.secure_url,
+    bytes: data.bytes,
+  } as CloudinaryUploadResult
 }
 
 export async function submitLead(payload: LeadPayload): Promise<{ ok: true }> {

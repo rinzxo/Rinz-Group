@@ -1,6 +1,7 @@
-import { createContext, useContext, useState, useCallback } from 'react'
+import { createContext, useContext, useState, useCallback, useEffect } from 'react'
 import type { ReactNode } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { Info, Warning } from '@phosphor-icons/react'
 
 type UIContextType = {
   showAlert: (message: string, title?: string) => Promise<void>
@@ -26,19 +27,19 @@ export function UIProvider({ children }: { children: ReactNode }) {
     resolve: null,
   })
 
-  const showAlert = useCallback((message: string, title = 'Notification') => {
+  const showAlert = useCallback((message: string, title = 'Notifikasi') => {
     return new Promise<void>((resolve) => {
       setModal({
         isOpen: true,
         type: 'alert',
         title,
         message,
-        resolve: () => resolve(), // Alert resolve doesn't return value
+        resolve: () => resolve(),
       })
     })
   }, [])
 
-  const showConfirm = useCallback((message: string, title = 'Confirmation') => {
+  const showConfirm = useCallback((message: string, title = 'Konfirmasi') => {
     return new Promise<boolean>((resolve) => {
       setModal({
         isOpen: true,
@@ -50,65 +51,85 @@ export function UIProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
-  const handleClose = (result: boolean) => {
+  const handleClose = useCallback((result: boolean) => {
     setModal((prev) => {
       if (prev.resolve) prev.resolve(result)
       return { ...prev, isOpen: false }
     })
-  }
+  }, [])
+
+  useEffect(() => {
+    if (!modal.isOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        handleClose(modal.type === 'alert')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [modal.isOpen, modal.type, handleClose])
 
   return (
     <UIContext.Provider value={{ showAlert, showConfirm }}>
       {children}
-      
-      {/* Global UI Modal */}
+
+      {/* Global Monochrome CRM Modal */}
       <AnimatePresence>
         {modal.isOpen && (
-          <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="global-ui-modal-title"
+            className="finance-workbench fixed inset-0 z-[99999] flex items-center justify-center p-4"
+          >
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-              onClick={() => modal.type === 'alert' ? handleClose(true) : handleClose(false)}
+              transition={{ duration: 0.14 }}
+              className="absolute inset-0 bg-black/50"
+              onClick={() => (modal.type === 'alert' ? handleClose(true) : handleClose(false))}
             />
-            
+
             <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
+              initial={{ opacity: 0, scale: 0.97, y: 6 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className="relative w-full max-w-sm overflow-hidden rounded-3xl border border-white/10 bg-[#0a0c0e] p-6 shadow-2xl"
+              exit={{ opacity: 0, scale: 0.97, y: 6 }}
+              transition={{ duration: 0.14 }}
+              className="relative w-full max-w-sm rounded-xl border border-[#0B0B0D]/12 bg-white p-6 text-[#0B0B0D] shadow-xl"
             >
-              {/* Decorative Background */}
-              <div className="absolute -top-24 -right-24 w-48 h-48 bg-[#d0b06f]/10 rounded-full blur-3xl pointer-events-none" />
-              
-              <div className="relative">
-                <h3 className="mb-2 text-lg font-bold text-white flex items-center gap-2">
-                  {modal.type === 'confirm' ? (
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#d0b06f" strokeWidth="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4m0 4h.01"/></svg>
-                  ) : (
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#d0b06f" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>
-                  )}
-                  {modal.title}
-                </h3>
-                <p className="mb-8 text-sm text-white/70 leading-relaxed whitespace-pre-wrap">{modal.message}</p>
-                
-                <div className="flex gap-3 justify-end">
-                  {modal.type === 'confirm' && (
-                    <button
-                      onClick={() => handleClose(false)}
-                      className="rounded-xl px-4 py-2 text-sm font-semibold text-white/60 hover:bg-white/10 hover:text-white transition-colors"
-                    >
-                      Cancel
-                    </button>
-                  )}
+              <h3
+                id="global-ui-modal-title"
+                className="mb-2 flex items-center gap-2 text-base font-bold text-[#0B0B0D]"
+              >
+                {modal.type === 'confirm' ? (
+                  <Warning size={20} weight="fill" className="shrink-0 text-[#0B0B0D]" aria-hidden="true" />
+                ) : (
+                  <Info size={20} weight="fill" className="shrink-0 text-[#0B0B0D]" aria-hidden="true" />
+                )}
+                {modal.title}
+              </h3>
+              <p className="mb-6 whitespace-pre-wrap text-sm leading-relaxed text-[#4B4B52]">
+                {modal.message}
+              </p>
+
+              <div className="flex justify-end gap-2">
+                {modal.type === 'confirm' && (
                   <button
-                    onClick={() => handleClose(true)}
-                    className="rounded-xl bg-[#d0b06f] px-6 py-2 text-sm font-bold text-black shadow-[0_0_15px_rgba(208,176,111,0.3)] hover:bg-[#d0b06f]/90 transition-colors"
+                    type="button"
+                    onClick={() => handleClose(false)}
+                    className="min-h-[40px] rounded-lg border border-[#0B0B0D]/20 bg-white px-4 text-xs font-semibold text-[#0B0B0D] transition-colors hover:bg-[#F6F6F5]"
                   >
-                    {modal.type === 'confirm' ? 'Confirm' : 'OK'}
+                    Batal
                   </button>
-                </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleClose(true)}
+                  className="min-h-[40px] rounded-lg bg-[#0B0B0D] px-5 text-xs font-bold text-white transition-colors hover:bg-[#27272A]"
+                >
+                  {modal.type === 'confirm' ? 'Konfirmasi' : 'OK'}
+                </button>
               </div>
             </motion.div>
           </div>

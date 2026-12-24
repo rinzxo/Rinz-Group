@@ -1,7 +1,9 @@
 import { createContext, useContext, useState, useEffect } from 'react'
 import type { ReactNode } from 'react'
+import { Capacitor } from '@capacitor/core'
 import type { EmployeeProfile, JobBrief, PositionGuide, CalendarEvent } from '../types/member'
 import { supabase } from '../services/supabase'
+import { setupNativePushNotifications } from '../services/nativeApp'
 import { useUI } from './UIContext'
 
 type MemberContextType = {
@@ -12,7 +14,7 @@ type MemberContextType = {
   allPositions: { id: string, title: string }[]
   isLoading: boolean
   addExp: (amount: number) => Promise<void>
-  addRVC: (amount: number) => Promise<void>
+  addBalanceIdr: (amount: number) => Promise<void>
   acceptBrief: (id: string) => Promise<void>
   submitBrief: (id: string, link: string) => Promise<void>
   addCalendarEvent: (event: Omit<CalendarEvent, 'id' | 'employee_id'>) => Promise<void>
@@ -100,13 +102,34 @@ export function MemberProvider({ children }: { children: ReactNode }) {
         .single()
 
       if (profileData) {
+        // Fetch shareholder equity linked to this account (by employee_id or holder_name)
+        let sharePct = 0
+        let shareUnits = 0
+        try {
+          const { data: equityRows } = await supabase
+            .from('equity_holdings')
+            .select('employee_id, holder_name, share_pct, share_units')
+          if (equityRows) {
+            const myRows = equityRows.filter(
+              (r: any) =>
+                r.employee_id === userId ||
+                (r.holder_name &&
+                  profileData.name &&
+                  r.holder_name.trim().toLowerCase() === profileData.name.trim().toLowerCase())
+            )
+            sharePct = myRows.reduce((s: number, r: any) => s + Number(r.share_pct || 0), 0)
+            shareUnits = myRows.reduce((s: number, r: any) => s + Number(r.share_units || 0), 0)
+          }
+        } catch {
+          // Optional if equity_holdings not yet created
+        }
+
         setProfile({
           id: profileData.id,
           name: profileData.name,
           email: profileData.email,
-          level: profileData.level,
           currentExp: profileData.current_exp,
-          totalRVC: profileData.total_rvc,
+          balanceIdr: Number(profileData.total_rvc || 0),
           is_approved: profileData.is_approved,
           position: profileData.job_positions ? {
             id: profileData.job_positions.id,
@@ -119,10 +142,19 @@ export function MemberProvider({ children }: { children: ReactNode }) {
           avatarUrl: profileData.avatar_url,
           identityCardUrl: profileData.identity_card_url,
           nda_signed_at: profileData.nda_signed_at,
-          phoneNumber: profileData.phone_number
+          phoneNumber: profileData.phone_number,
+          appRole: profileData.app_role || 'delivery_staff',
+          accountId: profileData.account_id || null,
+          hourlyCostIdr: Number(profileData.hourly_cost_idr || 100000),
+          sharePct,
+          shareUnits,
         })
-        // Request and save push subscription if supported
-        setupPushNotifications(userId);
+        // Request and save push token/subscription (native FCM or browser Web Push)
+        if (Capacitor.isNativePlatform()) {
+          void setupNativePushNotifications(userId)
+        } else {
+          void setupPushNotifications(userId)
+        }
       }
 
       // Fetch All Positions for AI Context
@@ -133,10 +165,13 @@ export function MemberProvider({ children }: { children: ReactNode }) {
 
       // Fetch Job Guides
       if (profileData) {
-        const isChairmanOrCoS = profileData.level >= 9 || profileData.job_positions?.category === 'C-Suite';
+        const isLeadership =
+          profileData.app_role === 'holding_admin' ||
+          profileData.app_role === 'unit_lead' ||
+          profileData.job_positions?.category === 'C-Suite';
         let query = supabase.from('position_guides').select('*, job_positions(title)').order('order_idx', { ascending: true });
         
-        if (!isChairmanOrCoS && profileData.job_positions?.id) {
+        if (!isLeadership && profileData.job_positions?.id) {
           query = query.eq('position_id', profileData.job_positions.id);
         }
         
@@ -164,12 +199,18 @@ export function MemberProvider({ children }: { children: ReactNode }) {
             deadline_date: b.deadline_date,
             status: prog ? prog.status : 'available',
             rewardExp: b.reward_exp,
-            rewardRVC: b.reward_rvc,
+            rewardIdr: Number(b.reward_rvc || 0),
             submissionLink: prog ? prog.submission_link : undefined,
             targetType: b.target_type,
             targetCategory: b.target_category,
             targetPositionId: b.target_position_id,
-            targetEmployeeId: b.target_employee_id
+            targetEmployeeId: b.target_employee_id,
+            accountId: b.account_id || null,
+            contractId: b.contract_id || null,
+            ticketId: b.ticket_id || null,
+            priority: b.priority || 'medium',
+            estimatedHours: Number(b.estimated_hours || 0),
+            billableRateIdr: Number(b.billable_rate_idr || 0),
           } as JobBrief
         })
 
@@ -208,11 +249,11 @@ export function MemberProvider({ children }: { children: ReactNode }) {
     await supabase.from('employee_profiles').update({ current_exp: newExp }).eq('id', profile.id)
   }
 
-  const addRVC = async (amount: number) => {
+  const addBalanceIdr = async (amount: number) => {
     if (!profile) return
-    const newRvc = profile.totalRVC + amount
-    setProfile(prev => prev ? { ...prev, totalRVC: newRvc } : null)
-    await supabase.from('employee_profiles').update({ total_rvc: newRvc }).eq('id', profile.id)
+    const nextBalance = profile.balanceIdr + amount
+    setProfile(prev => prev ? { ...prev, balanceIdr: nextBalance } : null)
+    await supabase.from('employee_profiles').update({ total_rvc: nextBalance }).eq('id', profile.id)
   }
 
   const acceptBrief = async (id: string) => {
@@ -289,8 +330,11 @@ export function MemberProvider({ children }: { children: ReactNode }) {
       throw error
     }
     if (data) {
-      const isChairmanOrCoS = profile.level >= 9 || profile.position?.category === 'C-Suite';
-      if (isChairmanOrCoS || profile.position?.id === positionId) {
+      const isLeadership =
+        profile.appRole === 'holding_admin' ||
+        profile.appRole === 'unit_lead' ||
+        profile.position?.category === 'C-Suite';
+      if (isLeadership || profile.position?.id === positionId) {
         setGuides(prev => [...prev, data as PositionGuide])
       }
     }
@@ -306,7 +350,7 @@ export function MemberProvider({ children }: { children: ReactNode }) {
         allPositions,
         isLoading,
         addExp,
-        addRVC,
+        addBalanceIdr,
         acceptBrief,
         submitBrief,
         addCalendarEvent,

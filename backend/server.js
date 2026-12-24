@@ -1,10 +1,13 @@
 import cors from 'cors'
 import dotenv from 'dotenv'
 import express from 'express'
+import multer from 'multer'
 import webpush from 'web-push'
 import { GoogleGenAI } from '@google/genai'
+import { parseJagoPdfBuffer } from './services/jagoPdfParser.js'
 import { cloudinaryConfig, createCloudinarySignature, getCloudinaryPublicConfig, hasCloudinaryConfig } from './cloudinary.js'
-import { hasFirebaseConfig, missingFirebaseEnv } from './firebase.js'
+import { hasFirebaseConfig, messaging, missingFirebaseEnv } from './firebase.js'
+import { getObjectFromR2, hasR2Config, missingR2Env, r2Config, uploadBufferToR2 } from './r2.js'
 import {
   createOrUpdateEntry,
   createOrUpdateNews,
@@ -28,6 +31,7 @@ import { normalizeLocaleValue, translateCachedValue } from './services/translati
 dotenv.config()
 
 const app = express()
+app.set('trust proxy', 1)
 const port = Number(process.env.PORT ?? 4000)
 const defaultSiteUrl = 'https://rinzgroup.com'
 const configuredSiteUrl = process.env.SITE_URL?.trim() || defaultSiteUrl
@@ -46,28 +50,70 @@ if (vapidPublicKey && vapidPrivateKey) {
   );
 }
 
-// POST /api/notify
+// POST /api/notify (supports Web Push subscriptions + Native FCM tokens)
 app.post('/api/notify', async (req, res) => {
   try {
-    const { title, body, url, subscriptions } = req.body;
-    if (!subscriptions || !Array.isArray(subscriptions)) {
-      return res.status(400).json({ error: 'Invalid subscriptions array' });
+    const { title, body, url, subscriptions = [], fcmTokens = [] } = req.body;
+    const validSubs = Array.isArray(subscriptions) ? subscriptions.filter(Boolean) : [];
+    const validFcm = Array.isArray(fcmTokens)
+      ? [...new Set(fcmTokens.filter((t) => typeof t === 'string' && t.trim().length > 0))]
+      : [];
+
+    if (validSubs.length === 0 && validFcm.length === 0) {
+      return res.status(200).json({ success: true, webCount: 0, fcmCount: 0 });
     }
 
+    const notifTitle = title || 'Rinz Group';
+    const notifBody = body || 'Anda memiliki notifikasi baru.';
+    const notifUrl = url || '/';
+
     const payload = JSON.stringify({
-      title: title || 'Rinz Group',
-      body: body || 'You have a new notification.',
-      url: url || '/'
+      title: notifTitle,
+      body: notifBody,
+      url: notifUrl
     });
 
-    const sendPromises = subscriptions.map(sub => 
+    const webPromises = validSubs.map(sub =>
       webpush.sendNotification(sub, payload).catch(err => {
-        console.error('Failed to send push to a subscription:', err.statusCode);
+        console.error('Failed to send web push:', err.statusCode);
       })
     );
 
-    await Promise.all(sendPromises);
-    res.status(200).json({ success: true, count: subscriptions.length });
+    let fcmSuccessCount = 0;
+    const fcmPromise =
+      validFcm.length > 0 && messaging
+        ? messaging
+            .sendEachForMulticast({
+              tokens: validFcm,
+              notification: {
+                title: notifTitle,
+                body: notifBody,
+              },
+              data: {
+                url: String(notifUrl),
+              },
+              android: {
+                priority: 'high',
+                notification: {
+                  channelId: 'rinz_default',
+                  sound: 'default',
+                },
+              },
+            })
+            .then((resp) => {
+              fcmSuccessCount = resp.successCount;
+            })
+            .catch((err) => {
+              console.error('Failed to send FCM push:', err.message);
+            })
+        : Promise.resolve();
+
+    await Promise.all([...webPromises, fcmPromise]);
+    res.status(200).json({
+      success: true,
+      webCount: validSubs.length,
+      fcmCount: fcmSuccessCount,
+    });
   } catch (error) {
     console.error('Push notification error:', error);
     res.status(500).json({ error: 'Failed to send notifications' });
@@ -201,6 +247,11 @@ app.get('/api/config/status', (_req, res) => {
       enabled: hasFirebaseConfig,
       missingEnv: missingFirebaseEnv
     },
+    r2: {
+      enabled: hasR2Config,
+      bucket: r2Config.bucket,
+      missingEnv: missingR2Env
+    },
     cloudinary: {
       enabled: hasCloudinaryConfig,
       missingEnv: [
@@ -210,6 +261,76 @@ app.get('/api/config/status', (_req, res) => {
       ].filter(Boolean)
     }
   })
+})
+
+const mediaUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024 }
+})
+
+app.post('/api/media/upload', mediaUpload.single('file'), async (req, res) => {
+  try {
+    if (!hasR2Config) {
+      return res.status(503).json({
+        error: `Cloudflare R2 belum dikonfigurasi (${missingR2Env.join(', ')}).`
+      })
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'File wajib disertakan.' })
+    }
+
+    const folder = typeof req.body?.folder === 'string' && req.body.folder.trim()
+      ? req.body.folder.trim()
+      : 'uploads'
+
+    const { key } = await uploadBufferToR2({
+      buffer: req.file.buffer,
+      contentType: req.file.mimetype,
+      originalName: req.file.originalname,
+      folder
+    })
+
+    const baseUrl = `${req.protocol}://${req.get('host')}`
+    const url = r2Config.publicUrl
+      ? `${r2Config.publicUrl}/${key}`
+      : `${baseUrl}/api/media/file/${encodeURIComponent(key)}`
+
+    res.json({
+      url,
+      secure_url: url,
+      public_id: url,
+      key,
+      bytes: req.file.size
+    })
+  } catch (error) {
+    console.error('R2 upload error:', error)
+    sendError(res, error, 'Gagal mengunggah file ke Cloudflare R2.')
+  }
+})
+
+app.get('/api/media/file/:key', async (req, res) => {
+  try {
+    const key = decodeURIComponent(req.params.key || '')
+    const obj = await getObjectFromR2(key)
+    if (obj.ContentType) res.setHeader('Content-Type', obj.ContentType)
+    if (obj.ContentLength) res.setHeader('Content-Length', String(obj.ContentLength))
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+    if (obj.Body && typeof obj.Body.pipe === 'function') {
+      obj.Body.pipe(res)
+    } else if (obj.Body && typeof obj.Body.transformToByteArray === 'function') {
+      const bytes = await obj.Body.transformToByteArray()
+      res.send(Buffer.from(bytes))
+    } else {
+      res.status(404).end()
+    }
+  } catch (error) {
+    const code = error?.$metadata?.httpStatusCode
+    if (code === 404 || error?.name === 'NoSuchKey') {
+      return res.status(404).json({ error: 'File tidak ditemukan.' })
+    }
+    console.error('R2 fetch error:', error)
+    res.status(500).json({ error: 'Gagal mengambil file dari R2.' })
+  }
 })
 
 app.post('/api/admin/media/signature', (req, res) => {
@@ -588,6 +709,105 @@ PASTIKAN nama bloknya adalah \`\`\`action (huruf kecil).`;
     console.error('Gemini API Error:', error);
     sendError(res, error, 'Failed to get AI response.');
   }
+})
+
+const pdfUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const isPdf = file.mimetype === 'application/pdf' || file.originalname.toLowerCase().endsWith('.pdf')
+    cb(isPdf ? null : new Error('Hanya file PDF laporan Bank Jago yang diperbolehkan.'), isPdf)
+  },
+})
+
+app.post('/api/finance/jago/parse-pdf', pdfUpload.single('file'), async (req, res) => {
+  try {
+    if (!req.file?.buffer) {
+      return res.status(400).json({ message: 'File PDF belum diunggah.' })
+    }
+
+    let assets = []
+    if (req.body?.assets) {
+      try {
+        const parsedAssets = JSON.parse(String(req.body.assets))
+        if (Array.isArray(parsedAssets)) assets = parsedAssets
+      } catch {
+        // Ignore malformed optional assets payload
+      }
+    }
+
+    const result = await parseJagoPdfBuffer(req.file.buffer, assets)
+    res.json({
+      ...result,
+      filename: req.file.originalname,
+    })
+  } catch (error) {
+    console.error('Bank Jago PDF parse error:', error)
+    res.status(400).json({
+      message: error instanceof Error ? error.message : 'Gagal membaca file PDF Bank Jago.',
+    })
+  }
+})
+
+const FINANCE_FEED_CONFIG = [
+  { ticker: 'KITAPAY', name: 'KitaPay', envKey: 'FINANCE_FEED_KITAPAY_URL' },
+  { ticker: 'ROFERS', name: 'ROFERS-STORE', envKey: 'FINANCE_FEED_ROFERS_URL' },
+  { ticker: 'NEXORA', name: 'NEXORA-STORE', envKey: 'FINANCE_FEED_NEXORA_URL' },
+  { ticker: 'XENN', name: 'XENN PROJECT', envKey: 'FINANCE_FEED_XENN_URL' },
+]
+
+// In-memory cache so temporary upstream timeouts never zero out portfolio numbers
+const lastGoodFeedByTicker = new Map()
+
+app.get('/api/finance/live-feeds', async (_req, res) => {
+  const apiKey = String(process.env.RINZ_FINANCE_API_KEY || '').trim()
+
+  const feeds = await Promise.all(
+    FINANCE_FEED_CONFIG.map(async ({ ticker, name, envKey }) => {
+      const url = String(process.env[envKey] || '').trim()
+      if (!url) {
+        return { ticker, name, status: 'unconfigured', error: `${envKey} belum diatur di backend/.env` }
+      }
+      try {
+        const response = await fetch(url, {
+          headers: apiKey ? { 'x-rinz-finance-key': apiKey } : {},
+          signal: AbortSignal.timeout(8000),
+        })
+        if (!response.ok) {
+          const cached = lastGoodFeedByTicker.get(ticker)
+          if (cached) {
+            return { ticker, name: cached.name || name, status: 'live', stale: true, data: cached }
+          }
+          return { ticker, name, status: 'error', error: `HTTP ${response.status}` }
+        }
+        const data = await response.json()
+        lastGoodFeedByTicker.set(ticker, data)
+        return {
+          ticker,
+          name: data.name || name,
+          status: 'live',
+          stale: false,
+          data,
+        }
+      } catch (err) {
+        const cached = lastGoodFeedByTicker.get(ticker)
+        if (cached) {
+          return { ticker, name: cached.name || name, status: 'live', stale: true, data: cached }
+        }
+        return {
+          ticker,
+          name,
+          status: 'offline',
+          error: err instanceof Error ? err.message : 'Timeout / tidak terjangkau',
+        }
+      }
+    })
+  )
+
+  res.json({
+    fetched_at: new Date().toISOString(),
+    feeds,
+  })
 })
 
 app.listen(port, () => {

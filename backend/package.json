@@ -10,12 +10,15 @@
     "seed:mock": "node scripts/seedMockData.js"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1197.0",
     "@google/genai": "^2.11.0",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^5.1.0",
     "firebase": "^12.11.0",
     "firebase-admin": "^13.7.0",
+    "multer": "^2.5.0",
+    "pdf-parse": "^2.4.5",
     "web-push": "^3.6.7"
   }
 }

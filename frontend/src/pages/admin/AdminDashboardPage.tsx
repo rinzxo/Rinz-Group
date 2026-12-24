@@ -1,16 +1,26 @@
 import { useState, useEffect } from 'react'
+import { X } from '@phosphor-icons/react'
 import { supabase } from '../../services/supabase'
 import { VerifiedBadge } from '../../components/VerifiedBadge'
-import type { JobPosition } from '../../types/member'
+import type { AppRole, JobPosition } from '../../types/member'
 import { getSeniority } from '../../types/member'
 import { useUI } from '../../context/UIContext'
 import { CustomSelect } from '../../components/ui/CustomSelect'
+
+const APP_ROLE_OPTIONS: { value: AppRole; label: string }[] = [
+  { value: 'holding_admin', label: 'Holding Admin (Full Access)' },
+  { value: 'finance', label: 'Finance & Billing' },
+  { value: 'marketing_sales', label: 'Marketing / Sales (CRM)' },
+  { value: 'unit_lead', label: 'Unit Lead / PM' },
+  { value: 'delivery_staff', label: 'Delivery Staff / Engineer' },
+  { value: 'client', label: 'Client Portal' },
+]
 
 type Employee = {
   id: string
   name: string
   email: string
-  level: number
+  app_role?: AppRole
   current_exp: number
   total_rvc: number
   is_approved: boolean
@@ -28,265 +38,575 @@ export function AdminDashboardPage() {
   const [employees, setEmployees] = useState<Employee[]>([])
   const [positions, setPositions] = useState<JobPosition[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [searchTerm, setSearchTerm] = useState('')
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null)
   const [employeeStats, setEmployeeStats] = useState<any>(null)
+  const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({})
+  const [equityMap, setEquityMap] = useState<Record<string, { id?: string; share_pct: number }>>({})
+  const [editSharePct, setEditSharePct] = useState('')
+  const [isSavingShare, setIsSavingShare] = useState(false)
 
   useEffect(() => {
-    fetchData()
+    void fetchData()
   }, [])
+
+  useEffect(() => {
+    if (!selectedEmployee) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedEmployee(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selectedEmployee])
 
   const fetchData = async () => {
     setIsLoading(true)
-    const { data: empData } = await supabase.from('employee_profiles').select('*, payment_channels(name)').order('created_at', { ascending: false })
-    const { data: posData } = await supabase.from('job_positions').select('*').order('category').order('title')
-    
-    if (empData) setEmployees(empData)
-    if (posData) setPositions(posData)
+    setLoadError(null)
+    const [empRes, posRes, eqRes] = await Promise.all([
+      supabase
+        .from('employee_profiles')
+        .select('*, payment_channels(name)')
+        .order('created_at', { ascending: false }),
+      supabase.from('job_positions').select('*').order('category').order('title'),
+      supabase.from('equity_holdings').select('id, employee_id, holder_name, share_pct'),
+    ])
+
+    if (empRes.error) {
+      setLoadError('Gagal memuat data karyawan: ' + empRes.error.message)
+    } else if (empRes.data) {
+      setEmployees(empRes.data)
+      if (eqRes.data) {
+        const nextMap: Record<string, { id?: string; share_pct: number }> = {}
+        empRes.data.forEach((emp: Employee) => {
+          const found = eqRes.data.find(
+            (r: any) =>
+              r.employee_id === emp.id ||
+              (r.holder_name && emp.name && r.holder_name.trim().toLowerCase() === emp.name.trim().toLowerCase())
+          )
+          if (found) nextMap[emp.id] = { id: found.id, share_pct: Number(found.share_pct || 0) }
+        })
+        setEquityMap(nextMap)
+      }
+    }
+    if (posRes.data) setPositions(posRes.data)
     setIsLoading(false)
   }
 
   const handleViewProfile = async (emp: Employee) => {
     setSelectedEmployee(emp)
     setEmployeeStats(null)
+    setEditSharePct(String(equityMap[emp.id]?.share_pct ?? 0))
     const { data } = await supabase.rpc('get_employee_stats', { p_emp_id: emp.id })
     if (data) setEmployeeStats(data)
   }
 
+  const handleSaveShare = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!selectedEmployee) return
+    const pct = Math.min(100, Math.max(0, Number(editSharePct) || 0))
+    setIsSavingShare(true)
+    try {
+      const existing = equityMap[selectedEmployee.id]
+      const posTitle = positions.find((p) => p.id === selectedEmployee.position_id)?.title || ''
+      if (existing?.id) {
+        const { error } = await supabase
+          .from('equity_holdings')
+          .update({
+            employee_id: selectedEmployee.id,
+            holder_name: selectedEmployee.name,
+            role_label: posTitle,
+            share_pct: pct,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', existing.id)
+        if (error) throw error
+      } else if (pct > 0) {
+        const { error } = await supabase.from('equity_holdings').insert([
+          {
+            employee_id: selectedEmployee.id,
+            holder_name: selectedEmployee.name,
+            role_label: posTitle,
+            share_pct: pct,
+          },
+        ])
+        if (error) throw error
+      }
+      await fetchData()
+      await showAlert(`Kepemilikan saham ${selectedEmployee.name} diperbarui menjadi ${pct}%.`, 'Tersimpan')
+    } catch (err: any) {
+      await showAlert('Gagal menyimpan porsi saham: ' + err.message, 'Error')
+    } finally {
+      setIsSavingShare(false)
+    }
+  }
+
   const handleApprove = async (id: string) => {
-    const { error } = await supabase.from('employee_profiles').update({ is_approved: true }).eq('id', id)
+    const { error } = await supabase
+      .from('employee_profiles')
+      .update({ is_approved: true })
+      .eq('id', id)
     if (error) {
-      await showAlert('Error approving employee: ' + error.message, 'Error')
+      await showAlert('Gagal menyetujui karyawan: ' + error.message, 'Error')
       return
     }
-    setEmployees(prev => prev.map(e => e.id === id ? { ...e, is_approved: true } : e))
+    setEmployees((prev) => prev.map((e) => (e.id === id ? { ...e, is_approved: true } : e)))
+  }
+
+  const handleChangeRole = async (id: string, newRole: AppRole) => {
+    const { error } = await supabase
+      .from('employee_profiles')
+      .update({ app_role: newRole })
+      .eq('id', id)
+    if (error) {
+      await showAlert('Gagal memperbarui role akses: ' + error.message, 'Error')
+      return
+    }
+    setEmployees((prev) => prev.map((e) => (e.id === id ? { ...e, app_role: newRole } : e)))
+    setSelectedEmployee((prev) => (prev && prev.id === id ? { ...prev, app_role: newRole } : prev))
   }
 
   const handlePromote = async (id: string, newPositionId: string) => {
-    const { error } = await supabase.from('employee_profiles').update({ position_id: newPositionId }).eq('id', id)
+    const { error } = await supabase
+      .from('employee_profiles')
+      .update({ position_id: newPositionId || null })
+      .eq('id', id)
     if (error) {
-      await showAlert('Error updating position: ' + error.message, 'Error')
+      await showAlert('Gagal memperbarui jabatan: ' + error.message, 'Error')
       return
     }
-    setEmployees(prev => prev.map(e => e.id === id ? { ...e, position_id: newPositionId } : e))
+    setEmployees((prev) =>
+      prev.map((e) => (e.id === id ? { ...e, position_id: newPositionId || null } : e))
+    )
+  }
+
+  const renderAvatar = (url: string | undefined, name: string, size: number) => {
+    if (!url || failedAvatars[url]) {
+      return <span aria-hidden="true">{name.charAt(0).toUpperCase()}</span>
+    }
+    return (
+      <img
+        src={url}
+        alt=""
+        width={size}
+        height={size}
+        onError={() => setFailedAvatars((prev) => ({ ...prev, [url]: true }))}
+        className="h-full w-full object-cover"
+      />
+    )
   }
 
   if (isLoading) {
-    return <div>Loading...</div>
+    return (
+      <div className="flex min-h-[240px] items-center justify-center text-sm text-[#4B4B52]">
+        Memuat data karyawan...
+      </div>
+    )
   }
 
-  const pendingEmployees = employees.filter(e => !e.is_approved)
-  const activeEmployees = employees.filter(e => e.is_approved)
+  if (loadError) {
+    return (
+      <div className="mx-auto max-w-md rounded-xl border border-[#991B1B]/25 bg-white p-6 text-center text-sm text-[#991B1B]">
+        <p className="font-semibold">{loadError}</p>
+        <button
+          type="button"
+          onClick={() => void fetchData()}
+          className="mt-4 min-h-[40px] rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white"
+        >
+          Coba Lagi
+        </button>
+      </div>
+    )
+  }
+
+  const pendingEmployees = employees.filter((e) => !e.is_approved)
+  const activeEmployees = employees.filter((e) => e.is_approved)
+  const totalBalanceAll = activeEmployees.reduce((sum, e) => sum + (Number(e.total_rvc) || 0), 0)
+
+  const q = searchTerm.trim().toLowerCase()
+  const filteredActive = !q
+    ? activeEmployees
+    : activeEmployees.filter((e) => `${e.name} ${e.email}`.toLowerCase().includes(q))
 
   return (
-    <div className="space-y-12">
-      <div>
-        <h1 className="font-(--font-display) text-3xl text-white">HR Management</h1>
-        <p className="mt-2 text-sm text-white/60">Manage employee accounts and positions.</p>
-      </div>
+    <div className="mx-auto max-w-[1400px] space-y-6">
+      {/* CRM HEADER + INLINE COUNTERS */}
+      <header className="flex flex-col justify-between gap-5 border-b border-[#0B0B0D]/10 pb-6 lg:flex-row lg:items-end">
+        <div>
+          <p className="text-xs font-semibold text-[#4B4B52]">Panel Kontrol Organisasi</p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#0B0B0D] sm:text-3xl">
+            HR Management
+          </h1>
+          <p className="mt-1 text-xs text-[#4B4B52]">
+            Kelola akun karyawan, persetujuan, dan pemetaan jabatan terbaru.
+          </p>
+        </div>
 
-      {/* Pending Approvals */}
+        <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
+          <div>
+            <p className="text-2xl font-bold text-[#0B0B0D]">{activeEmployees.length}</p>
+            <p className="text-xs text-[#4B4B52]">Karyawan aktif</p>
+          </div>
+          <div className="hidden h-8 w-px bg-[#0B0B0D]/12 sm:block" aria-hidden="true" />
+          <div>
+            <p className="text-2xl font-bold text-[#0B0B0D]">{pendingEmployees.length}</p>
+            <p className="text-xs text-[#4B4B52]">Menunggu approval</p>
+          </div>
+          <div className="hidden h-8 w-px bg-[#0B0B0D]/12 sm:block" aria-hidden="true" />
+          <div>
+            <p className="text-2xl font-bold text-[#0B0B0D]">
+              Rp {totalBalanceAll.toLocaleString('id-ID')}
+            </p>
+            <p className="text-xs text-[#4B4B52]">Total saldo tim</p>
+          </div>
+        </div>
+      </header>
+
+      {/* PENDING APPROVALS */}
       {pendingEmployees.length > 0 && (
-        <div className="rounded-3xl border border-red-500/20 bg-red-500/5 p-6 sm:p-8">
-          <h2 className="mb-6 text-sm font-semibold tracking-widest text-red-400 uppercase">
-            Pending Approvals ({pendingEmployees.length})
+        <section className="rounded-xl border border-[#0B0B0D]/18 bg-white p-5 sm:p-6">
+          <h2 className="mb-4 text-sm font-bold text-[#0B0B0D]">
+            Menunggu Persetujuan ({pendingEmployees.length})
           </h2>
-          <div className="space-y-4">
-            {pendingEmployees.map(emp => (
-              <div key={emp.id} className="flex items-center justify-between rounded-2xl bg-black/40 p-4 border border-white/5">
+          <div className="divide-y divide-[#0B0B0D]/8">
+            {pendingEmployees.map((emp) => (
+              <div
+                key={emp.id}
+                className="flex flex-col justify-between gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center"
+              >
                 <div>
-                  <p className="font-medium text-white">{emp.name}</p>
-                  <p className="text-xs text-white/50">{emp.email}</p>
+                  <p className="text-sm font-bold text-[#0B0B0D]">{emp.name}</p>
+                  <p className="text-xs text-[#4B4B52]">{emp.email}</p>
                 </div>
-                <button 
-                  onClick={() => handleApprove(emp.id)}
-                  className="rounded-lg bg-green-500/10 px-4 py-2 text-xs font-semibold text-green-400 hover:bg-green-500/20"
+                <button
+                  type="button"
+                  onClick={() => void handleApprove(emp.id)}
+                  className="min-h-[38px] rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white hover:bg-[#27272A]"
                 >
-                  Approve
+                  Approve Akun
                 </button>
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Active Roster */}
-      <div className="rounded-3xl border border-white/10 bg-white/5 p-6 sm:p-8">
-        <h2 className="mb-6 text-sm font-semibold tracking-widest text-white/80 uppercase">
-          Active Roster
-        </h2>
-        
-        {/* Mobile View: Cards */}
-        <div className="md:hidden space-y-4 mt-4">
-          {activeEmployees.map(emp => {
-            const seniority = getSeniority(emp.current_exp)
-            return (
-              <div key={emp.id} className="bg-white/5 border border-white/10 rounded-2xl p-4 flex flex-col gap-4">
-                <div className="flex justify-between items-start cursor-pointer" onClick={() => handleViewProfile(emp)}>
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-[#d0b06f]/20 flex items-center justify-center text-[#d0b06f] font-bold text-sm shrink-0 overflow-hidden">
-                      {emp.avatar_url ? <img src={emp.avatar_url} className="w-full h-full object-cover" /> : emp.name.charAt(0)}
+      {/* ACTIVE ROSTER */}
+      <section className="rounded-xl border border-[#0B0B0D]/10 bg-white p-5 sm:p-6">
+        <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <h2 className="text-sm font-bold text-[#0B0B0D]">
+            Daftar Karyawan ({filteredActive.length})
+          </h2>
+          <div>
+            <label htmlFor="hr-search" className="sr-only">
+              Cari karyawan
+            </label>
+            <input
+              id="hr-search"
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Cari nama atau email..."
+              className="min-h-[40px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3.5 text-xs text-[#0B0B0D] placeholder:text-[#4B4B52] focus:border-[#0B0B0D] focus:bg-white sm:w-64"
+            />
+          </div>
+        </div>
+
+        {filteredActive.length === 0 ? (
+          <p className="py-10 text-center text-sm text-[#4B4B52]">
+            Tidak ada karyawan yang cocok dengan pencarian.
+          </p>
+        ) : (
+          <>
+            {/* Mobile Cards */}
+            <div className="space-y-3 md:hidden">
+              {filteredActive.map((emp) => {
+                const seniority = getSeniority(emp.current_exp)
+                return (
+                  <article
+                    key={emp.id}
+                    className="space-y-3 rounded-lg border border-[#0B0B0D]/10 bg-[#F6F6F5]/60 p-4"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-[#0B0B0D] text-xs font-bold text-white">
+                          {renderAvatar(emp.avatar_url, emp.name, 40)}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="flex items-center gap-1 truncate text-sm font-bold text-[#0B0B0D]">
+                            {emp.name}
+                            {emp.is_approved && <VerifiedBadge className="h-4 w-4 shrink-0" />}
+                          </p>
+                          <p className="truncate text-xs text-[#4B4B52]">{emp.email}</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleViewProfile(emp)}
+                        className="min-h-[36px] shrink-0 rounded-md border border-[#0B0B0D]/18 bg-white px-3 text-xs font-semibold text-[#0B0B0D]"
+                      >
+                        Detail
+                      </button>
                     </div>
+
+                    <div className="flex items-center justify-between text-xs text-[#4B4B52]">
+                      <span className="font-semibold text-[#0B0B0D]">{seniority}</span>
+                      <span>{emp.current_exp.toLocaleString('id-ID')} EXP</span>
+                    </div>
+
                     <div>
-                      <p className="font-medium text-white flex items-center gap-1">
-                        {emp.name}
-                        {emp.is_approved && <VerifiedBadge className="w-4 h-4 ml-0.5" />}
-                      </p>
-                      <p className="text-xs text-white/40">{emp.email}</p>
+                      <label htmlFor={`pos-m-${emp.id}`} className="sr-only">
+                        Jabatan {emp.name}
+                      </label>
+                      <CustomSelect
+                        id={`pos-m-${emp.id}`}
+                        size="sm"
+                        value={emp.position_id || ''}
+                        onChange={(val) => void handlePromote(emp.id, val)}
+                        placeholder="Belum ditetapkan"
+                        options={[
+                          { value: '', label: 'Belum ditetapkan' },
+                          ...positions.map((pos) => ({
+                            value: pos.id,
+                            label: pos.title,
+                            sublabel: pos.category,
+                          })),
+                        ]}
+                      />
                     </div>
-                  </div>
-                </div>
-                <div className="flex justify-between items-center bg-black/20 p-3 rounded-xl border border-white/5">
-                   <div>
-                     <p className={`text-xs font-bold ${seniority === 'Expert' ? 'text-[#d0b06f]' : 'text-white/80'}`}>{seniority}</p>
-                     <p className="text-[10px] text-white/40 uppercase">{emp.current_exp.toLocaleString()} EXP</p>
-                   </div>
-                   <button onClick={() => handleViewProfile(emp)} className="px-4 py-2 rounded-xl bg-[#d0b06f]/10 text-[#d0b06f] text-xs font-semibold hover:bg-[#d0b06f]/20">Details</button>
+                  </article>
+                )
+              })}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-[#0B0B0D]/10 text-[11px] font-semibold uppercase tracking-wide text-[#4B4B52]">
+                  <tr>
+                    <th className="pb-3 pr-4">Karyawan</th>
+                    <th className="pb-3 pr-4">Senioritas</th>
+                    <th className="pb-3 pr-4">Jabatan</th>
+                    <th className="pb-3 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#0B0B0D]/8">
+                  {filteredActive.map((emp) => {
+                    const seniority = getSeniority(emp.current_exp)
+                    return (
+                      <tr key={emp.id} className="transition-colors hover:bg-[#F6F6F5]/70">
+                        <td className="py-3.5 pr-4">
+                          <div className="flex items-center gap-3">
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md bg-[#0B0B0D] text-xs font-bold text-white">
+                              {renderAvatar(emp.avatar_url, emp.name, 36)}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="flex items-center gap-1 truncate font-bold text-[#0B0B0D]">
+                                {emp.name}
+                                {emp.is_approved && <VerifiedBadge className="h-4 w-4 shrink-0" />}
+                                {(equityMap[emp.id]?.share_pct ?? 0) > 0 && (
+                                  <span className="rounded bg-[#0B0B0D] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                    {equityMap[emp.id].share_pct}% Saham
+                                  </span>
+                                )}
+                              </p>
+                              <p className="truncate text-xs text-[#4B4B52]">{emp.email}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3.5 pr-4 whitespace-nowrap">
+                          <p className="text-xs font-bold text-[#0B0B0D]">{seniority}</p>
+                          <p className="text-xs text-[#4B4B52]">
+                            {emp.current_exp.toLocaleString('id-ID')} EXP
+                          </p>
+                        </td>
+                        <td className="py-3.5 pr-4">
+                          <label htmlFor={`pos-d-${emp.id}`} className="sr-only">
+                            Jabatan {emp.name}
+                          </label>
+                          <div className="max-w-md">
+                            <CustomSelect
+                              id={`pos-d-${emp.id}`}
+                              size="sm"
+                              value={emp.position_id || ''}
+                              onChange={(val) => void handlePromote(emp.id, val)}
+                              placeholder="Belum ditetapkan"
+                              options={[
+                                { value: '', label: 'Belum ditetapkan' },
+                                ...positions.map((pos) => ({
+                                  value: pos.id,
+                                  label: pos.title,
+                                  sublabel: pos.category,
+                                })),
+                              ]}
+                            />
+                          </div>
+                        </td>
+                        <td className="py-3.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => void handleViewProfile(emp)}
+                            className="min-h-[38px] rounded-lg border border-[#0B0B0D]/18 bg-white px-3.5 text-xs font-semibold text-[#0B0B0D] transition-colors hover:bg-[#0B0B0D] hover:text-white"
+                          >
+                            Lihat
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </section>
+
+      {/* EMPLOYEE DETAIL MODAL */}
+      {selectedEmployee && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="emp-detail-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[#0B0B0D]/12 bg-white text-[#0B0B0D] shadow-xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-[#0B0B0D]/10 px-6 py-4">
+              <div className="flex items-center gap-3.5">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md bg-[#0B0B0D] text-base font-bold text-white">
+                  {renderAvatar(selectedEmployee.avatar_url, selectedEmployee.name, 48)}
                 </div>
                 <div>
-                  <CustomSelect 
-                    value={emp.position_id || ''}
-                    onChange={(val) => handlePromote(emp.id, val)}
-                    options={[
-                      { label: '-- Unassigned --', value: '' },
-                      ...positions.map(pos => ({ label: `${pos.category} - ${pos.title}`, value: pos.id }))
-                    ]}
+                  <h2 id="emp-detail-title" className="flex items-center gap-1.5 text-lg font-bold text-[#0B0B0D]">
+                    {selectedEmployee.name}
+                    {selectedEmployee.is_approved && <VerifiedBadge className="h-5 w-5" />}
+                  </h2>
+                  <p className="text-xs text-[#4B4B52]">
+                    {selectedEmployee.email} · {selectedEmployee.phone_number || 'No HP belum diisi'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedEmployee(null)}
+                aria-label="Tutup detail karyawan"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-[#0B0B0D]/15 text-[#0B0B0D] hover:bg-[#F6F6F5]"
+              >
+                <X size={18} weight="bold" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-5 overflow-y-auto p-6">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-lg border border-[#0B0B0D]/10 bg-[#F6F6F5] p-3.5">
+                  <span className="text-[11px] font-semibold text-[#4B4B52]">Total EXP</span>
+                  <p className="mt-1 text-base font-bold text-[#0B0B0D]">
+                    {selectedEmployee.current_exp.toLocaleString('id-ID')}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[#0B0B0D]/10 bg-[#F6F6F5] p-3.5">
+                  <span className="text-[11px] font-semibold text-[#4B4B52]">Saldo (Rp)</span>
+                  <p className="mt-1 text-base font-bold text-[#0B0B0D]">
+                    {Number(selectedEmployee.total_rvc || 0).toLocaleString('id-ID')}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[#0B0B0D]/10 bg-[#F6F6F5] p-3.5">
+                  <span className="text-[11px] font-semibold text-[#4B4B52]">Misi Selesai</span>
+                  <p className="mt-1 text-base font-bold text-[#0B0B0D]">
+                    {employeeStats ? employeeStats.missions_completed : '...'}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[#0B0B0D]/10 bg-[#F6F6F5] p-3.5">
+                  <span className="text-[11px] font-semibold text-[#4B4B52]">Total Ditarik</span>
+                  <p className="mt-1 text-base font-bold text-[#0B0B0D]">
+                    {employeeStats
+                      ? `Rp ${Number(employeeStats.total_withdrawn_rvc || 0).toLocaleString('id-ID')}`
+                      : '...'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="rounded-lg border border-[#0B0B0D]/10 bg-white p-4">
+                  <p className="text-[11px] font-semibold text-[#4B4B52]">Nomor Registrasi &amp; NDA</p>
+                  {selectedEmployee.nda_signed_at ? (
+                    <>
+                      <p className="mt-2 font-mono text-xl font-bold tracking-wider text-[#0B0B0D]">
+                        RNZ-{selectedEmployee.id.substring(0, 8).toUpperCase()}
+                      </p>
+                      <p className="mt-1 text-xs text-[#4B4B52]">NDA Tertandatangani</p>
+                    </>
+                  ) : (
+                    <p className="mt-2 text-xs font-semibold text-[#991B1B]">
+                      Belum menandatangani NDA
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-lg border border-[#0B0B0D]/10 bg-white p-4">
+                  <p className="text-[11px] font-semibold text-[#4B4B52]">Rekening Pencairan</p>
+                  <p className="mt-2 text-sm font-bold text-[#0B0B0D]">
+                    {selectedEmployee.payment_channels?.name || 'Belum diatur'}
+                  </p>
+                  <p className="mt-0.5 font-mono text-xs text-[#4B4B52]">
+                    {selectedEmployee.payment_account || '-'}
+                  </p>
+                </div>
+              </div>
+
+              {/* ROLE AKSES APLIKASI (APP ROLE) */}
+              <div className="flex flex-col justify-between gap-3 rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] p-4 sm:flex-row sm:items-center">
+                <div>
+                  <label htmlFor="emp-app-role" className="block text-xs font-bold text-[#0B0B0D]">
+                    Role Akses Aplikasi (app_role)
+                  </label>
+                  <p className="text-[11px] text-[#4B4B52]">
+                    Menentukan hak akses modul CRM, Tickets, Work, Billing, Board, dan Admin Panel.
+                  </p>
+                </div>
+                <div className="w-full sm:w-56">
+                  <CustomSelect
+                    id="emp-app-role"
+                    size="sm"
+                    value={selectedEmployee.app_role || 'delivery_staff'}
+                    onChange={(val) => void handleChangeRole(selectedEmployee.id, val as AppRole)}
+                    options={APP_ROLE_OPTIONS}
                   />
                 </div>
               </div>
-            )
-          })}
-        </div>
 
-        {/* Desktop View: Table */}
-        <div className="hidden md:block overflow-x-auto mt-4">
-          <table className="w-full text-left text-sm text-white/80">
-            <thead className="border-b border-white/10 text-xs tracking-widest text-white/40 uppercase">
-              <tr>
-                <th className="pb-4 font-medium">Employee</th>
-                <th className="pb-4 font-medium">Seniority (EXP)</th>
-                <th className="pb-4 font-medium">Position</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5">
-              {activeEmployees.map(emp => {
-                const seniority = getSeniority(emp.current_exp)
-                
-                return (
-                  <tr key={emp.id} className="hover:bg-white/5 transition-colors group">
-                    <td className="py-4 cursor-pointer" onClick={() => handleViewProfile(emp)}>
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-full bg-[#d0b06f]/20 flex items-center justify-center text-[#d0b06f] font-bold text-xs shrink-0 overflow-hidden">
-                          {emp.avatar_url ? <img src={emp.avatar_url} className="w-full h-full object-cover" /> : emp.name.charAt(0)}
-                        </div>
-                        <div>
-                          <p className="font-medium text-white group-hover:text-[#d0b06f] transition-colors flex items-center gap-1">
-                            {emp.name}
-                            {emp.is_approved && <VerifiedBadge className="w-4 h-4 ml-0.5" />}
-                          </p>
-                          <p className="text-xs text-white/40">{emp.email}</p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="py-4">
-                      <p className={seniority === 'Expert' ? 'text-[#d0b06f]' : ''}>{seniority}</p>
-                      <p className="text-xs text-white/40">{emp.current_exp.toLocaleString()} EXP</p>
-                    </td>
-                    <td className="py-4 flex gap-2 items-center">
-                      <div className="flex-1">
-                        <CustomSelect 
-                          value={emp.position_id || ''}
-                          onChange={(val) => handlePromote(emp.id, val)}
-                          options={[
-                            { label: '-- Unassigned --', value: '' },
-                            ...positions.map(pos => ({ label: `${pos.category} - ${pos.title}`, value: pos.id }))
-                          ]}
-                        />
-                      </div>
-                      <button onClick={() => handleViewProfile(emp)} className="ml-2 px-3 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-xs font-semibold shrink-0">View</button>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {selectedEmployee && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="w-full max-w-3xl rounded-3xl border border-white/10 bg-[#0a0a0a] p-8 shadow-2xl relative overflow-hidden flex flex-col max-h-[90vh]">
-            <div className="flex justify-between items-start mb-6 shrink-0">
-              <div className="flex gap-4 items-center">
-                <div className="w-16 h-16 rounded-full bg-[#d0b06f]/20 flex items-center justify-center text-[#d0b06f] font-bold text-2xl shrink-0 overflow-hidden">
-                  {selectedEmployee.avatar_url ? <img src={selectedEmployee.avatar_url} className="w-full h-full object-cover" /> : selectedEmployee.name.charAt(0)}
+              {/* KEPEMILIKAN SAHAM TERHUBUNG KE AKUN */}
+              <form
+                onSubmit={handleSaveShare}
+                className="flex flex-col justify-between gap-3 rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] p-4 sm:flex-row sm:items-end"
+              >
+                <div className="flex-1">
+                  <label htmlFor="emp-share-pct" className="block text-xs font-bold text-[#0B0B0D]">
+                    Kepemilikan Saham Akun Ini (%)
+                  </label>
+                  <p className="text-[11px] text-[#4B4B52]">
+                    Pemegang saham dapat memantau pertumbuhan bisnis di Dashboard &amp; Finance. Direktur &gt; 51% otomatis mendapat hak tagihan.
+                  </p>
                 </div>
-                <div>
-                  <h2 className="font-(--font-display) text-2xl text-white flex items-center gap-2">
-                    {selectedEmployee.name}
-                    {selectedEmployee.is_approved && <VerifiedBadge className="w-6 h-6" />}
-                  </h2>
-                  <p className="text-sm text-white/60">{selectedEmployee.email} • {selectedEmployee.phone_number || 'No Phone'}</p>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="emp-share-pct"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="100"
+                    value={editSharePct}
+                    onChange={(e) => setEditSharePct(e.target.value)}
+                    className="min-h-[40px] w-24 rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-sm font-bold text-[#0B0B0D]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSavingShare}
+                    className="min-h-[40px] rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white hover:bg-[#27272A] disabled:opacity-45"
+                  >
+                    {isSavingShare ? '...' : 'Simpan Saham'}
+                  </button>
                 </div>
-              </div>
-              <button onClick={() => setSelectedEmployee(null)} className="p-2 rounded-full bg-white/5 hover:bg-white/10 text-white/60 transition-colors">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-              </button>
-            </div>
-            
-            <div className="overflow-y-auto flex-1 pr-2 space-y-6">
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="bg-white/5 border border-white/10 rounded-xl p-4">
-                  <span className="text-[10px] font-bold tracking-widest text-white/40 uppercase">Total EXP</span>
-                  <p className="text-lg font-semibold text-green-400 mt-1">{selectedEmployee.current_exp.toLocaleString()}</p>
-                </div>
-                <div className="bg-white/5 border border-white/10 rounded-xl p-4">
-                  <span className="text-[10px] font-bold tracking-widest text-white/40 uppercase">Total RVC</span>
-                  <p className="text-lg font-semibold text-[#d0b06f] mt-1">{selectedEmployee.total_rvc.toLocaleString()}</p>
-                </div>
-                <div className="bg-white/5 border border-white/10 rounded-xl p-4">
-                  <span className="text-[10px] font-bold tracking-widest text-white/40 uppercase">Missions Done</span>
-                  <p className="text-lg font-semibold text-blue-400 mt-1">{employeeStats ? employeeStats.missions_completed : '...'}</p>
-                </div>
-                <div className="bg-white/5 border border-white/10 rounded-xl p-4">
-                  <span className="text-[10px] font-bold tracking-widest text-white/40 uppercase">Total Withdrawn</span>
-                  <p className="text-lg font-semibold text-purple-400 mt-1">{employeeStats ? employeeStats.total_withdrawn_rvc.toLocaleString() : '...'}</p>
-                </div>
-              </div>
-
-              <div className="grid md:grid-cols-2 gap-6">
-                <div>
-                  <h3 className="text-xs font-semibold tracking-widest text-white/40 uppercase mb-3">Nomor Registrasi / ID</h3>
-                  <div className="w-full h-40 rounded-xl border border-white/10 bg-white/5 flex flex-col items-center justify-center p-4 text-center">
-                    {selectedEmployee.nda_signed_at ? (
-                      <>
-                        <span className="text-[10px] text-[#d0b06f] tracking-widest uppercase mb-3">NDA TERTANDATANGANI</span>
-                        <p className="font-mono text-2xl text-white tracking-widest">
-                          RNZ-{selectedEmployee.id.substring(0,8).toUpperCase()}
-                        </p>
-                      </>
-                    ) : (
-                      <>
-                        <span className="text-[10px] text-red-400 tracking-widest uppercase mb-3">PENDING</span>
-                        <p className="text-sm text-white/40">Belum menandatangani NDA</p>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                <div>
-                  <h3 className="text-xs font-semibold tracking-widest text-white/40 uppercase mb-3">Payment Information</h3>
-                  <div className="bg-white/5 border border-white/10 rounded-xl p-4 space-y-4">
-                    <div>
-                      <span className="text-[10px] font-bold tracking-widest text-white/40 uppercase">Channel</span>
-                      <p className="text-white mt-1">{selectedEmployee.payment_channels?.name || 'Not Set'}</p>
-                    </div>
-                    <div>
-                      <span className="text-[10px] font-bold tracking-widest text-white/40 uppercase">Account Number</span>
-                      <p className="text-white mt-1 font-mono">{selectedEmployee.payment_account || 'Not Set'}</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              </form>
             </div>
           </div>
         </div>

@@ -1,32 +1,40 @@
 import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { useMember } from '../../context/MemberContext'
 import { getSeniority } from '../../types/member'
 import { uploadToCloudinary } from '../../services/cloudinary'
 import { supabase } from '../../services/supabase'
 import { VerifiedBadge } from '../../components/VerifiedBadge'
 import { useUI } from '../../context/UIContext'
-import { CustomSelect } from '../../components/ui/CustomSelect'
 
 export function ProfilePage() {
   const { profile, refreshProfile } = useMember()
   const { showAlert } = useUI()
   const position = profile?.position
 
-  const [paymentChannels, setPaymentChannels] = useState<{id: string, name: string}[]>([])
+  const [paymentChannels, setPaymentChannels] = useState<{ id: string; name: string }[]>([])
   const [isEditing, setIsEditing] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
-  
-  // Edit state
+
   const [phone, setPhone] = useState('')
   const [paymentId, setPaymentId] = useState('')
   const [paymentAccount, setPaymentAccount] = useState('')
   const [avatarFile, setAvatarFile] = useState<File | null>(null)
   const [identityFile, setIdentityFile] = useState<File | null>(null)
+  const [avatarError, setAvatarError] = useState(false)
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmNewPassword, setConfirmNewPassword] = useState('')
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false)
+  const [payslips, setPayslips] = useState<any[]>([])
 
   useEffect(() => {
-    supabase.from('payment_channels').select('id, name').eq('is_active', true).then(({ data }) => {
-      if (data) setPaymentChannels(data)
-    })
+    supabase
+      .from('payment_channels')
+      .select('id, name')
+      .eq('is_active', true)
+      .then(({ data }) => {
+        if (data) setPaymentChannels(data)
+      })
   }, [])
 
   useEffect(() => {
@@ -34,6 +42,15 @@ export function ProfilePage() {
       setPhone(profile.phoneNumber || '')
       setPaymentId(profile.paymentChannelId || '')
       setPaymentAccount(profile.paymentAccount || '')
+      supabase
+        .from('payroll_items')
+        .select('id, position_title, base_salary_idr, incentive_idr, deduction_idr, net_pay_idr, status, paid_at, proof_url, payroll_runs(period_month)')
+        .eq('employee_id', profile.id)
+        .order('created_at', { ascending: false })
+        .limit(12)
+        .then(({ data }) => {
+          if (data) setPayslips(data)
+        })
     }
   }, [profile])
 
@@ -56,10 +73,13 @@ export function ProfilePage() {
         payment_channel_id: paymentId || null,
         payment_account: paymentAccount,
         avatar_url: newAvatar,
-        identity_card_url: newIdentity
+        identity_card_url: newIdentity,
       }
 
-      const { error } = await supabase.from('employee_profiles').update(updates).eq('id', profile.id)
+      const { error } = await supabase
+        .from('employee_profiles')
+        .update(updates)
+        .eq('id', profile.id)
       if (error) throw error
 
       await refreshProfile()
@@ -67,168 +87,384 @@ export function ProfilePage() {
       setAvatarFile(null)
       setIdentityFile(null)
     } catch (err: any) {
-      await showAlert('Error updating profile: ' + err.message, 'Update Failed')
+      await showAlert('Gagal memperbarui profil: ' + err.message, 'Error')
     } finally {
       setIsSaving(false)
     }
   }
 
+  const handleUpdatePassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (newPassword.length < 6) {
+      await showAlert('Password baru minimal 6 karakter.', 'Validasi')
+      return
+    }
+    if (newPassword !== confirmNewPassword) {
+      await showAlert('Konfirmasi password tidak cocok.', 'Validasi')
+      return
+    }
+    setIsUpdatingPassword(true)
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword })
+      if (error) throw error
+      setNewPassword('')
+      setConfirmNewPassword('')
+      await showAlert('Password akun Anda berhasil diperbarui.', 'Berhasil')
+    } catch (err: any) {
+      await showAlert('Gagal mengubah password: ' + err.message, 'Error')
+    } finally {
+      setIsUpdatingPassword(false)
+    }
+  }
+
   return (
-    <div className="space-y-8 max-w-4xl mx-auto pb-20">
-      <div className="flex justify-between items-end">
+    <div className="mx-auto max-w-5xl space-y-8 pb-12">
+      <header className="flex flex-col gap-4 border-b border-[#0B0B0D]/10 pb-6 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-(--font-display) text-3xl text-white">My Profile</h1>
-          <p className="text-sm text-white/50 mt-2">Manage your personal information and view your career progression.</p>
+          <h1 className="text-3xl font-bold tracking-tight text-[#0B0B0D]">My Profile</h1>
+          <p className="mt-1 text-sm text-[#52525B]">
+            Kelola data pribadi, rekening pencairan, dan ringkasan karier Anda.
+          </p>
         </div>
+
         {!isEditing ? (
-          <button onClick={() => setIsEditing(true)} className="px-6 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-sm font-semibold text-white transition-colors">
-            Edit Profile
+          <button
+            type="button"
+            onClick={() => setIsEditing(true)}
+            className="min-h-[44px] self-start rounded-full bg-[#0B0B0D] px-5 py-2 text-xs font-bold text-white hover:bg-[#27272A]"
+          >
+            Edit Profil
           </button>
         ) : (
           <div className="flex gap-2">
-            <button onClick={() => { setIsEditing(false); setAvatarFile(null); setIdentityFile(null); }} className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-sm text-white/70">
-              Cancel
+            <button
+              type="button"
+              onClick={() => {
+                setIsEditing(false)
+                setAvatarFile(null)
+                setIdentityFile(null)
+              }}
+              className="min-h-[44px] rounded-full border border-[#0B0B0D]/20 bg-white px-4 py-2 text-xs font-semibold text-[#0B0B0D]"
+            >
+              Batal
             </button>
-            <button onClick={handleSave} disabled={isSaving} className="px-6 py-2 rounded-xl bg-[#d0b06f] hover:bg-[#d0b06f]/80 text-sm font-semibold text-black transition-colors disabled:opacity-50">
-              {isSaving ? 'Saving...' : 'Save Changes'}
+            <button
+              type="button"
+              onClick={() => void handleSave()}
+              disabled={isSaving}
+              className="min-h-[44px] rounded-full bg-[#0B0B0D] px-5 py-2 text-xs font-bold text-white disabled:opacity-50"
+            >
+              {isSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
             </button>
           </div>
         )}
-      </div>
+      </header>
 
-      <div className="grid md:grid-cols-3 gap-8">
-        {/* LEFT COLUMN: Identity */}
-        <div className="md:col-span-1 space-y-8">
-          <div className="rounded-3xl border border-white/10 bg-white/5 p-6 flex flex-col items-center text-center relative overflow-hidden">
-            <div className="relative group w-32 h-32 mb-4">
-              {profile.avatarUrl || avatarFile ? (
-                <img 
-                  src={avatarFile ? URL.createObjectURL(avatarFile) : profile.avatarUrl!} 
-                  alt="Avatar" 
-                  className="w-full h-full object-cover rounded-full border-4 border-[#d0b06f]/20"
+      <div className="grid gap-6 md:grid-cols-12">
+        {/* LEFT COLUMN */}
+        <div className="space-y-5 md:col-span-4">
+          <div className="flex flex-col items-center rounded-[24px] border border-[#0B0B0D]/8 bg-white p-6 text-center">
+            <div className="group relative mb-4 h-28 w-28">
+              {avatarFile || (profile.avatarUrl && !avatarError) ? (
+                <img
+                  src={avatarFile ? URL.createObjectURL(avatarFile) : profile.avatarUrl!}
+                  alt={profile.name}
+                  onError={() => setAvatarError(true)}
+                  className="h-full w-full rounded-full border border-[#0B0B0D]/15 object-cover"
                 />
               ) : (
-                <div className="w-full h-full flex items-center justify-center rounded-full bg-[#d0b06f]/20 text-4xl text-[#d0b06f]">
+                <div className="flex h-full w-full items-center justify-center rounded-full bg-[#0B0B0D] text-3xl font-bold text-white">
                   {profile.name ? profile.name.charAt(0).toUpperCase() : '?'}
                 </div>
               )}
               {isEditing && (
-                <label className="absolute inset-0 bg-black/60 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity">
-                  <span className="text-xs font-semibold text-white">Change</span>
-                  <input type="file" accept="image/*" className="hidden" onChange={e => setAvatarFile(e.target.files?.[0] || null)} />
+                <label className="absolute inset-0 flex cursor-pointer items-center justify-center rounded-full bg-black/60 opacity-0 transition-opacity group-hover:opacity-100">
+                  <span className="text-xs font-semibold text-white">Ganti</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => setAvatarFile(e.target.files?.[0] || null)}
+                  />
                 </label>
               )}
             </div>
-            <h2 className="text-xl font-bold text-white flex items-center gap-1 justify-center">
+
+            <h2 className="flex items-center justify-center gap-1.5 text-lg font-bold text-[#0B0B0D]">
               {profile.name}
-              {profile.is_approved && <VerifiedBadge className="w-5 h-5 ml-1" />}
+              {profile.is_approved && <VerifiedBadge className="h-5 w-5" />}
             </h2>
-            <p className="text-sm text-white/60 mb-2">{profile.email}</p>
-            
-            <div className="flex items-center gap-2 mt-4 px-3 py-1 rounded-full bg-black/40 border border-white/10">
-              <div className={`h-2 w-2 rounded-full ${profile.is_approved ? 'bg-green-400 shadow-[0_0_8px_rgba(74,222,128,0.5)]' : 'bg-red-400'}`} />
-              <span className="text-xs font-medium text-white/80">
-                {profile.is_approved ? 'Active & Approved' : 'Pending Approval'}
-              </span>
-            </div>
+            <p className="mt-0.5 text-xs text-[#52525B]">{profile.email}</p>
+
+            <span className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#F2F2F4] px-3 py-1 text-xs font-semibold text-[#0B0B0D]">
+              <span className="h-2 w-2 rounded-full bg-[#0B0B0D]" aria-hidden="true" />
+              {profile.is_approved ? 'Aktif & Terverifikasi' : 'Menunggu Persetujuan'}
+            </span>
           </div>
 
-          <div className="rounded-3xl border border-[#d0b06f]/20 bg-[#d0b06f]/5 p-6 text-center">
-            <h3 className="text-[10px] font-bold tracking-widest text-[#d0b06f] uppercase mb-2">Nomor Registrasi Karyawan</h3>
-            <p className="font-mono text-2xl text-white tracking-widest">
-              RNZ-{profile.id.substring(0,8).toUpperCase()}
+          <div className="on-dark rounded-[24px] bg-[#0B0B0D] p-6 text-center text-white">
+            <p className="text-[11px] font-semibold text-white/65">Nomor Registrasi Karyawan</p>
+            <p className="mt-2 text-2xl font-extrabold tracking-wider">
+              RNZ-{profile.id.substring(0, 8).toUpperCase()}
             </p>
-            <p className="text-[10px] text-white/40 mt-3 uppercase tracking-widest">
-              NDA Tertandatangani
-            </p>
+            <p className="mt-2 text-[11px] text-white/55">NDA Tertandatangani</p>
           </div>
         </div>
 
-        {/* RIGHT COLUMN: Details & Stats */}
-        <div className="md:col-span-2 space-y-8">
-          
-          {/* PERSONAL & PAYMENT INFO */}
-          <div className="rounded-3xl border border-white/10 bg-white/5 p-8">
-            <h3 className="text-sm font-semibold tracking-widest text-white/70 uppercase mb-6">Personal & Payment Info</h3>
-            
-            <div className="space-y-6">
+        {/* RIGHT COLUMN */}
+        <div className="space-y-5 md:col-span-8">
+          <div className="rounded-[24px] border border-[#0B0B0D]/8 bg-white p-7">
+            <h2 className="mb-5 text-base font-bold text-[#0B0B0D]">
+              Kontak & Informasi Pembayaran
+            </h2>
+
+            <div className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-white/40 uppercase mb-2">Phone Number</label>
+                <label htmlFor="profile-phone" className="mb-1.5 block text-xs font-semibold text-[#52525B]">
+                  Nomor Telepon
+                </label>
                 {isEditing ? (
-                  <input type="tel" value={phone} onChange={e => setPhone(e.target.value)} className="w-full rounded-lg bg-black/60 border border-white/10 px-4 py-2.5 text-white outline-none focus:border-[#d0b06f]" placeholder="+62..." />
+                  <input
+                    id="profile-phone"
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+62..."
+                    className="min-h-[44px] w-full rounded-xl border border-[#0B0B0D]/15 bg-[#F2F2F4] px-4 py-2 text-sm text-[#0B0B0D] focus:border-[#0B0B0D] focus:bg-white"
+                  />
                 ) : (
-                  <p className="text-base text-white">{profile.phoneNumber || '-'}</p>
+                  <p className="text-sm font-semibold text-[#0B0B0D]">{profile.phoneNumber || '-'}</p>
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-semibold text-white/40 uppercase mb-2">Payment Channel</label>
+                  <label htmlFor="profile-channel" className="mb-1.5 block text-xs font-semibold text-[#52525B]">
+                    Bank / E-Wallet
+                  </label>
                   {isEditing ? (
-                    <CustomSelect 
-                      options={paymentChannels.map(c => ({ label: c.name, value: c.id }))}
-                      value={paymentId} 
-                      onChange={setPaymentId} 
-                      placeholder="-- Select Channel --"
-                      className="w-full"
-                    />
+                    <select
+                      id="profile-channel"
+                      value={paymentId}
+                      onChange={(e) => setPaymentId(e.target.value)}
+                      className="min-h-[44px] w-full rounded-xl border border-[#0B0B0D]/15 bg-white px-3.5 py-2 text-sm text-[#0B0B0D]"
+                    >
+                      <option value="">Pilih bank / e-wallet</option>
+                      {paymentChannels.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
                   ) : (
-                    <p className="text-base text-white">{paymentChannels.find(c => c.id === profile.paymentChannelId)?.name || 'Not Set'}</p>
+                    <p className="text-sm font-semibold text-[#0B0B0D]">
+                      {paymentChannels.find((c) => c.id === profile.paymentChannelId)?.name || 'Belum diatur'}
+                    </p>
                   )}
                 </div>
+
                 <div>
-                  <label className="block text-xs font-semibold text-white/40 uppercase mb-2">Account Number</label>
+                  <label htmlFor="profile-account" className="mb-1.5 block text-xs font-semibold text-[#52525B]">
+                    Nomor Rekening
+                  </label>
                   {isEditing ? (
-                    <input type="text" value={paymentAccount} onChange={e => setPaymentAccount(e.target.value)} className="w-full rounded-lg bg-black/60 border border-white/10 px-4 py-2.5 text-white outline-none focus:border-[#d0b06f]" placeholder="0123456789" />
+                    <input
+                      id="profile-account"
+                      type="text"
+                      value={paymentAccount}
+                      onChange={(e) => setPaymentAccount(e.target.value)}
+                      placeholder="0123456789"
+                      className="min-h-[44px] w-full rounded-xl border border-[#0B0B0D]/15 bg-[#F2F2F4] px-4 py-2 text-sm text-[#0B0B0D] focus:border-[#0B0B0D] focus:bg-white"
+                    />
                   ) : (
-                    <p className="text-base text-white">{profile.paymentAccount || 'Not Set'}</p>
+                    <p className="text-sm font-semibold text-[#0B0B0D]">
+                      {profile.paymentAccount || 'Belum diatur'}
+                    </p>
                   )}
                 </div>
               </div>
             </div>
-            
+
             {!profile.paymentChannelId && !isEditing && (
-              <div className="mt-6 rounded-xl border border-red-500/20 bg-red-500/5 p-4 flex gap-3 items-start">
-                <svg className="w-5 h-5 text-red-400 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-                <p className="text-xs text-red-200">
-                  You must complete your Payment Information to be able to withdraw RVC.
-                </p>
+              <div className="mt-5 rounded-2xl border border-[#0B0B0D]/15 bg-[#F2F2F4] p-4 text-xs font-medium text-[#0B0B0D]">
+                Lengkapi informasi rekening pembayaran untuk dapat mengajukan penarikan saldo.
               </div>
             )}
           </div>
 
-          {/* CAREER STATS */}
-          <div className="rounded-3xl border border-white/10 bg-white/5 p-8">
-            <h3 className="text-sm font-semibold tracking-widest text-white/70 uppercase mb-6">Career Statistics</h3>
-            
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
-              <div className="space-y-1">
-                <span className="text-[10px] font-bold tracking-widest text-white/40 uppercase">Position</span>
-                <p className="text-sm font-semibold text-[#d0b06f]">{position ? position.title : 'Unassigned'}</p>
+          <div className="rounded-[24px] border border-[#0B0B0D]/8 bg-white p-7">
+            <h2 className="mb-5 text-base font-bold text-[#0B0B0D]">Ringkasan Karier</h2>
+
+            <div className="grid grid-cols-2 gap-5 sm:grid-cols-4">
+              <div>
+                <p className="text-xs text-[#71717A]">Jabatan</p>
+                <p className="mt-1 text-sm font-bold text-[#0B0B0D]">
+                  {position ? position.title : 'Belum diatur'}
+                </p>
               </div>
-              <div className="space-y-1">
-                <span className="text-[10px] font-bold tracking-widest text-white/40 uppercase">Department</span>
-                <p className="text-sm font-medium text-white">{position ? position.category : 'N/A'}</p>
+              <div>
+                <p className="text-xs text-[#71717A]">Departemen</p>
+                <p className="mt-1 text-sm font-bold text-[#0B0B0D]">
+                  {position ? position.category : '-'}
+                </p>
               </div>
-              <div className="space-y-1">
-                <span className="text-[10px] font-bold tracking-widest text-white/40 uppercase">Seniority</span>
-                <p className="text-sm font-medium text-white">{seniority}</p>
+              <div>
+                <p className="text-xs text-[#71717A]">Senioritas</p>
+                <p className="mt-1 text-sm font-bold text-[#0B0B0D]">{seniority}</p>
               </div>
-              <div className="space-y-1">
-                <span className="text-[10px] font-bold tracking-widest text-white/40 uppercase">Total EXP</span>
-                <p className="text-sm font-medium text-green-400">{profile.currentExp?.toLocaleString() || 0} EXP</p>
+              <div>
+                <p className="text-xs text-[#71717A]">Total EXP</p>
+                <p className="mt-1 text-sm font-bold text-[#0B0B0D]">
+                  {(profile.currentExp || 0).toLocaleString('id-ID')} EXP
+                </p>
               </div>
             </div>
-            
-            <div className="mt-6 pt-6 border-t border-white/10">
-              <div className="space-y-1">
-                <span className="text-[10px] font-bold tracking-widest text-white/40 uppercase">Available Wealth</span>
-                <p className="font-(--font-display) text-3xl text-white">RVC {profile.totalRVC?.toLocaleString() || 0}</p>
-                <p className="text-xs text-white/40 mt-1">≈ Rp {(profile.totalRVC * 10).toLocaleString('id-ID')}</p>
+
+            <div className="mt-6 grid gap-5 border-t border-[#0B0B0D]/8 pt-5 sm:grid-cols-2">
+              <div>
+                <p className="text-xs text-[#4B4B52]">Saldo Tersedia</p>
+                <p className="mt-1 text-2xl font-extrabold text-[#0B0B0D]">
+                  Rp {(profile.balanceIdr || 0).toLocaleString('id-ID')}
+                </p>
+                <p className="text-xs text-[#4B4B52]">
+                  Role akses: <span className="font-semibold text-[#0B0B0D]">{profile.appRole}</span>
+                </p>
+              </div>
+
+              <div className="border-t border-[#0B0B0D]/8 pt-4 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-[#4B4B52]">Kepemilikan Saham</p>
+                  {(profile.sharePct ?? 0) > 0 && (
+                    <Link
+                      to="/finance"
+                      className="text-[11px] font-bold text-[#0B0B0D] underline underline-offset-2"
+                    >
+                      Pertumbuhan Bisnis
+                    </Link>
+                  )}
+                </div>
+                <p className="mt-1 text-2xl font-extrabold text-[#0B0B0D]">
+                  {(profile.sharePct ?? 0) > 0 ? `${profile.sharePct}%` : '0%'}
+                </p>
+                <p className="text-xs text-[#4B4B52]">
+                  {(profile.sharePct ?? 0) > 51
+                    ? 'Pemegang Saham Mayoritas (Hak Billing Aktif)'
+                    : (profile.sharePct ?? 0) > 0
+                      ? `${(profile.shareUnits || 0) > 0 ? `${profile.shareUnits?.toLocaleString('id-ID')} unit · ` : ''}Pemegang Saham Rinz Group`
+                      : 'Belum tercatat di Cap Table'}
+                </p>
               </div>
             </div>
           </div>
-          
+
+          {payslips.length > 0 && (
+            <div className="rounded-[24px] border border-[#0B0B0D]/8 bg-white p-7">
+              <h2 className="mb-1 text-base font-bold text-[#0B0B0D]">Riwayat Slip Gaji</h2>
+              <p className="mb-4 text-xs text-[#4B4B52]">
+                Rincian gaji pokok, insentif, dan potongan bulanan Anda.
+              </p>
+              <div className="divide-y divide-[#0B0B0D]/8">
+                {payslips.map((slip) => {
+                  const runObj = Array.isArray(slip.payroll_runs)
+                    ? slip.payroll_runs[0]
+                    : slip.payroll_runs
+                  return (
+                    <div
+                      key={slip.id}
+                      className="flex flex-col justify-between gap-2 py-3.5 first:pt-0 last:pb-0 sm:flex-row sm:items-center"
+                    >
+                      <div>
+                        <p className="text-sm font-bold text-[#0B0B0D]">
+                          Periode {runObj?.period_month || '-'}
+                        </p>
+                        <p className="text-xs text-[#4B4B52]">
+                          Pokok Rp {Number(slip.base_salary_idr || 0).toLocaleString('id-ID')}
+                          {Number(slip.incentive_idr || 0) > 0
+                            ? ` + Insentif Rp ${Number(slip.incentive_idr).toLocaleString('id-ID')}`
+                            : ''}
+                          {Number(slip.deduction_idr || 0) > 0
+                            ? ` - Potongan Rp ${Number(slip.deduction_idr).toLocaleString('id-ID')}`
+                            : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="text-right">
+                          <p className="text-sm font-extrabold tabular-nums text-[#0B0B0D]">
+                            Rp {Number(slip.net_pay_idr || 0).toLocaleString('id-ID')}
+                          </p>
+                          <span
+                            className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                              slip.status === 'paid'
+                                ? 'bg-[#ECFDF5] text-[#065F46]'
+                                : 'bg-[#F6F6F5] text-[#4B4B52]'
+                            }`}
+                          >
+                            {slip.status === 'paid' ? 'Dibayar' : 'Diproses'}
+                          </span>
+                        </div>
+                        {slip.proof_url && (
+                          <a
+                            href={slip.proof_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="rounded-lg border border-[#0B0B0D]/15 bg-[#F6F6F5] px-3 py-1.5 text-xs font-semibold text-[#0B0B0D] hover:bg-[#0B0B0D] hover:!text-white"
+                          >
+                            Bukti
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-[24px] border border-[#0B0B0D]/8 bg-white p-7">
+            <h2 className="mb-1 text-base font-bold text-[#0B0B0D]">Ubah Password</h2>
+            <p className="mb-4 text-xs text-[#4B4B52]">
+              Atur password baru langsung dari akun yang sedang login (termasuk setelah membuka tautan reset).
+            </p>
+            <form onSubmit={handleUpdatePassword} className="grid gap-3 sm:grid-cols-3 sm:items-end">
+              <div>
+                <label htmlFor="profile-new-pw" className="mb-1 block text-xs font-semibold text-[#52525B]">
+                  Password Baru
+                </label>
+                <input
+                  id="profile-new-pw"
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Min. 6 karakter"
+                  className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/15 bg-[#F6F6F5] px-3 text-sm text-[#0B0B0D] focus:border-[#0B0B0D] focus:bg-white"
+                />
+              </div>
+              <div>
+                <label htmlFor="profile-confirm-pw" className="mb-1 block text-xs font-semibold text-[#52525B]">
+                  Konfirmasi Password
+                </label>
+                <input
+                  id="profile-confirm-pw"
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  placeholder="Ulangi password"
+                  className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/15 bg-[#F6F6F5] px-3 text-sm text-[#0B0B0D] focus:border-[#0B0B0D] focus:bg-white"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isUpdatingPassword || !newPassword}
+                className="min-h-[42px] rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white hover:bg-[#27272A] disabled:opacity-45"
+              >
+                {isUpdatingPassword ? 'Menyimpan...' : 'Simpan Password'}
+              </button>
+            </form>
+          </div>
         </div>
       </div>
     </div>

@@ -1,24 +1,43 @@
 import { useState, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
+import { CaretDown, Check } from '@phosphor-icons/react'
 
 export type Option = {
   label: string
   value: string
+  sublabel?: string
 }
 
 type CustomSelectProps = {
+  id?: string
   options: Option[]
   value: string
   onChange: (value: string) => void
   placeholder?: string
   className?: string
   required?: boolean
+  size?: 'sm' | 'md'
 }
 
-export function CustomSelect({ options, value, onChange, placeholder = 'Select an option', className = '', required }: CustomSelectProps) {
+export function CustomSelect({
+  id,
+  options,
+  value,
+  onChange,
+  placeholder = 'Pilih opsi...',
+  className = '',
+  required,
+  size = 'md',
+}: CustomSelectProps) {
   const [isOpen, setIsOpen] = useState(false)
-  const [dropdownPos, setDropdownPos] = useState({ top: 0, bottom: 0, left: 0, width: 0, spaceBelow: 0 })
+  const [dropdownPos, setDropdownPos] = useState({
+    top: 0,
+    bottom: 0,
+    left: 0,
+    width: 0,
+    spaceBelow: 300,
+  })
   const containerRef = useRef<HTMLDivElement>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
 
@@ -32,20 +51,24 @@ export function CustomSelect({ options, value, onChange, placeholder = 'Select a
         bottom: window.innerHeight - rect.top,
         left: rect.left,
         width: rect.width,
-        spaceBelow: window.innerHeight - rect.bottom
+        spaceBelow: window.innerHeight - rect.bottom,
       })
     }
   }
 
   useEffect(() => {
-    if (isOpen) {
-      updatePosition()
-      window.addEventListener('scroll', updatePosition, true)
-      window.addEventListener('resize', updatePosition)
+    if (!isOpen) return
+    updatePosition()
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsOpen(false)
     }
+    window.addEventListener('scroll', updatePosition, true)
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('keydown', onKeyDown)
     return () => {
       window.removeEventListener('scroll', updatePosition, true)
       window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('keydown', onKeyDown)
     }
   }, [isOpen])
 
@@ -53,7 +76,8 @@ export function CustomSelect({ options, value, onChange, placeholder = 'Select a
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Node
       if (
-        containerRef.current && !containerRef.current.contains(target) &&
+        containerRef.current &&
+        !containerRef.current.contains(target) &&
         (!dropdownRef.current || !dropdownRef.current.contains(target))
       ) {
         setIsOpen(false)
@@ -63,43 +87,50 @@ export function CustomSelect({ options, value, onChange, placeholder = 'Select a
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
+  const openUpward = dropdownPos.spaceBelow < 220
+
   return (
     <div className={`relative ${className}`} ref={containerRef}>
-      {/* Hidden native input for required form validation */}
       {required && (
         <input
           type="text"
           value={value}
           onChange={() => {}}
           required
-          className="absolute inset-0 opacity-0 pointer-events-none -z-10"
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 -z-10 opacity-0"
           tabIndex={-1}
         />
       )}
-      
+
       <button
+        id={id}
         type="button"
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
         onClick={() => {
           updatePosition()
-          setIsOpen(!isOpen)
+          setIsOpen((prev) => !prev)
         }}
-        className="w-full flex items-center justify-between rounded-xl bg-black/60 border border-white/10 px-4 py-2.5 text-sm text-white focus:outline-none focus:border-[#d0b06f] transition-colors"
+        className={`flex w-full items-center justify-between gap-2 rounded-lg border text-left transition-colors outline-none ${
+          size === 'sm' ? 'min-h-[38px] px-3 py-1.5 text-xs' : 'min-h-[42px] px-3.5 py-2 text-sm'
+        } ${
+          isOpen
+            ? 'border-[#0B0B0D] bg-white text-[#0B0B0D]'
+            : 'border-[#0B0B0D]/18 bg-[#F6F6F5] text-[#0B0B0D] hover:border-[#0B0B0D]/35 hover:bg-white'
+        }`}
       >
-        <span className={selectedOption ? 'text-white' : 'text-white/50'}>
+        <span className={`truncate font-medium ${selectedOption ? 'text-[#0B0B0D]' : 'text-[#4B4B52]'}`}>
           {selectedOption ? selectedOption.label : placeholder}
         </span>
-        <motion.svg
-          animate={{ rotate: isOpen ? 180 : 0 }}
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          className="text-white/50"
-        >
-          <path d="M6 9l6 6 6-6" />
-        </motion.svg>
+        <CaretDown
+          size={14}
+          weight="bold"
+          aria-hidden="true"
+          className={`shrink-0 text-[#4B4B52] transition-transform duration-150 ${
+            isOpen ? 'rotate-180 text-[#0B0B0D]' : ''
+          }`}
+        />
       </button>
 
       {createPortal(
@@ -107,40 +138,62 @@ export function CustomSelect({ options, value, onChange, placeholder = 'Select a
           {isOpen && (
             <motion.div
               ref={dropdownRef}
-              initial={{ opacity: 0, y: dropdownPos.spaceBelow < 200 ? 10 : -10, scaleY: 0.95 }}
-              animate={{ opacity: 1, y: 0, scaleY: 1 }}
-              exit={{ opacity: 0, y: dropdownPos.spaceBelow < 200 ? 10 : -10, scaleY: 0.95 }}
-              transition={{ duration: 0.15 }}
-              style={{ 
+              role="listbox"
+              initial={{ opacity: 0, y: openUpward ? 6 : -6, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: openUpward ? 6 : -6, scale: 0.98 }}
+              transition={{ duration: 0.12 }}
+              style={{
                 position: 'fixed',
-                top: dropdownPos.spaceBelow < 200 ? 'auto' : `${dropdownPos.top + 8}px`,
-                bottom: dropdownPos.spaceBelow < 200 ? `${dropdownPos.bottom + 8}px` : 'auto',
+                top: openUpward ? 'auto' : `${dropdownPos.top + 6}px`,
+                bottom: openUpward ? `${dropdownPos.bottom + 6}px` : 'auto',
                 left: `${dropdownPos.left}px`,
-                width: `${dropdownPos.width}px`,
-                transformOrigin: dropdownPos.spaceBelow < 200 ? 'bottom' : 'top',
-                zIndex: 999999
+                width: `${Math.max(dropdownPos.width, 200)}px`,
+                transformOrigin: openUpward ? 'bottom' : 'top',
+                zIndex: 999999,
               }}
-              className="max-h-60 overflow-y-auto rounded-xl border border-white/10 bg-[#121519] py-2 shadow-2xl custom-scrollbar"
+              className="max-h-64 overflow-y-auto rounded-xl border border-[#0B0B0D]/12 bg-white p-1.5 shadow-xl"
             >
-              {options.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => {
-                    onChange(opt.value)
-                    setIsOpen(false)
-                  }}
-                  className={`w-full flex items-center justify-start text-left px-4 py-2.5 text-sm transition-colors ${
-                    value === opt.value
-                      ? 'bg-[#d0b06f]/10 text-[#d0b06f]'
-                      : 'text-white/80 hover:bg-white/5 hover:text-white'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+              {options.map((opt) => {
+                const isSelected = value === opt.value
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    onClick={() => {
+                      onChange(opt.value)
+                      setIsOpen(false)
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left transition-colors ${
+                      size === 'sm' ? 'text-xs' : 'text-sm'
+                    } ${
+                      isSelected
+                        ? 'bg-[#0B0B0D] font-semibold text-white'
+                        : 'text-[#0B0B0D] hover:bg-[#F6F6F5]'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate">{opt.label}</p>
+                      {opt.sublabel && (
+                        <p
+                          className={`truncate text-[11px] ${
+                            isSelected ? 'text-white/70' : 'text-[#4B4B52]'
+                          }`}
+                        >
+                          {opt.sublabel}
+                        </p>
+                      )}
+                    </div>
+                    {isSelected && <Check size={14} weight="bold" className="shrink-0" aria-hidden="true" />}
+                  </button>
+                )
+              })}
               {options.length === 0 && (
-                <div className="px-4 py-3 text-sm text-white/40 text-center">No options available</div>
+                <div className="px-3 py-4 text-center text-xs text-[#4B4B52]">
+                  Tidak ada opsi tersedia
+                </div>
               )}
             </motion.div>
           )}

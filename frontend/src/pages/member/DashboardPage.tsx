@@ -3,26 +3,78 @@ import { useMember } from '../../context/MemberContext'
 import { getSeniority } from '../../types/member'
 import { Link } from 'react-router-dom'
 import { supabase } from '../../services/supabase'
+import { formatIDR } from '../../services/finance'
 import { VerifiedBadge } from '../../components/VerifiedBadge'
 import { useUI } from '../../context/UIContext'
 
 export function DashboardPage() {
   const { profile, briefs, refreshProfile } = useMember()
   const { showAlert } = useUI()
-  
+
   const [withdrawals, setWithdrawals] = useState<any[]>([])
   const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false)
   const [withdrawAmount, setWithdrawAmount] = useState<number | ''>('')
   const [isWithdrawing, setIsWithdrawing] = useState(false)
+  const [growthStats, setGrowthStats] = useState<{
+    totalValuation: number
+    monthInflow: number
+    activeAssetsCount: number
+  } | null>(null)
 
   useEffect(() => {
     if (profile) {
-      fetchWithdrawals()
+      void fetchWithdrawals()
+      if ((profile.sharePct ?? 0) > 0) {
+        void fetchBusinessGrowth()
+      }
     }
   }, [profile])
 
+  const fetchBusinessGrowth = async () => {
+    const startOfMonth = new Date()
+    startOfMonth.setDate(1)
+    startOfMonth.setHours(0, 0, 0, 0)
+
+    const [assetsRes, mutsRes] = await Promise.all([
+      supabase.from('business_assets').select('valuation_idr, status').eq('status', 'active'),
+      supabase
+        .from('bank_mutations')
+        .select('amount_idr')
+        .eq('direction', 'IN')
+        .gte('occurred_at', startOfMonth.toISOString()),
+    ])
+
+    const totalValuation = (assetsRes.data || []).reduce(
+      (sum, a) => sum + Number(a.valuation_idr || 0),
+      0
+    )
+    const monthInflow = (mutsRes.data || []).reduce(
+      (sum, m) => sum + Number(m.amount_idr || 0),
+      0
+    )
+    setGrowthStats({
+      totalValuation,
+      monthInflow,
+      activeAssetsCount: (assetsRes.data || []).length,
+    })
+  }
+
+  useEffect(() => {
+    if (!isWithdrawModalOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsWithdrawModalOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isWithdrawModalOpen])
+
   const fetchWithdrawals = async () => {
-    const { data } = await supabase.from('withdrawals').select('*').eq('employee_id', profile!.id).order('created_at', { ascending: false }).limit(5)
+    const { data } = await supabase
+      .from('withdrawals')
+      .select('*')
+      .eq('employee_id', profile!.id)
+      .order('created_at', { ascending: false })
+      .limit(5)
     if (data) setWithdrawals(data)
   }
 
@@ -30,8 +82,8 @@ export function DashboardPage() {
     e.preventDefault()
     if (!profile || typeof withdrawAmount !== 'number' || withdrawAmount <= 0) return
 
-    if (withdrawAmount > profile.totalRVC) {
-      await showAlert('Insufficient RVC balance', 'Withdrawal Failed')
+    if (withdrawAmount > profile.balanceIdr) {
+      await showAlert('Saldo tidak mencukupi.', 'Penarikan Gagal')
       return
     }
 
@@ -39,31 +91,30 @@ export function DashboardPage() {
     try {
       const { error } = await supabase.rpc('request_withdrawal', { p_amount: withdrawAmount })
       if (error) throw error
-      
-      await showAlert('Withdrawal request submitted successfully!', 'Success')
+
+      await showAlert('Permintaan penarikan berhasil diajukan.', 'Berhasil')
       setIsWithdrawModalOpen(false)
       setWithdrawAmount('')
       await refreshProfile()
       await fetchWithdrawals()
     } catch (err: any) {
-      await showAlert('Withdrawal failed: ' + err.message, 'Error')
+      await showAlert('Penarikan gagal: ' + err.message, 'Error')
     } finally {
       setIsWithdrawing(false)
     }
   }
 
-  // We are guaranteed to have a profile since MemberLayout checks it
   if (!profile) return null
 
   const activeBriefs = briefs.filter((b) => b.status === 'in_progress')
-  
-  // Calculate EXP percentage for seniority
-  // Seniority levels: Junior (0 - 2000), Senior (2000 - 8000), Expert (8000+)
+  const availableBriefs = briefs.filter((b) => b.status === 'available')
+  const pendingBriefs = briefs.filter((b) => b.status === 'pending_review')
+  const completedBriefs = briefs.filter((b) => b.status === 'completed')
+  const totalBriefs = briefs.length || 1
   const seniority = getSeniority(profile.currentExp)
-  
+
   let targetExp = 2000
   let prevExp = 0
-  
   if (seniority === 'Junior') {
     targetExp = 2000
     prevExp = 0
@@ -74,248 +125,447 @@ export function DashboardPage() {
     targetExp = 8000
     prevExp = 8000
   }
-  
-  const expProgress = seniority === 'Expert' 
-    ? 100 
-    : Math.min(100, Math.max(0, ((profile.currentExp - prevExp) / (targetExp - prevExp)) * 100))
+
+  const expProgress =
+    seniority === 'Expert'
+      ? 100
+      : Math.min(100, Math.max(0, ((profile.currentExp - prevExp) / (targetExp - prevExp)) * 100))
+
+  const completionPct = briefs.length > 0 ? Math.round((completedBriefs.length / totalBriefs) * 100) : 0
 
   return (
-    <div className="space-y-8">
-      {/* HEADER / PROFILE SUMMARY */}
-      <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <p className="text-sm font-medium tracking-[0.2em] text-[#d0b06f] uppercase">
-            {profile.position ? `${seniority} ${profile.position.title}` : 'Unassigned Position'}
-          </p>
-          <h1 className="mt-1 font-(--font-display) text-3xl tracking-[-0.02em] text-white sm:text-4xl flex items-center gap-2">
-            Welcome back, {profile.name.split(' ')[0]}
-            {profile.is_approved && <VerifiedBadge className="w-8 h-8 ml-1" />}
-          </h1>
-          <p className="mt-2 text-sm text-white/60">
-            {profile.position?.category || 'No Category'} • {profile.currentExp.toLocaleString()} Total EXP
-          </p>
-        </div>
-      </div>
-
-      <div className="grid gap-6 md:grid-cols-3">
-        {/* EXP BAR WIDGET */}
-        <div className="md:col-span-2 rounded-3xl border border-white/10 bg-white/5 p-6 sm:p-8 relative overflow-hidden">
-          <div className="absolute top-0 right-0 p-8 opacity-10">
-            <svg width="120" height="120" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z" />
-            </svg>
-          </div>
-          <h3 className="text-xs font-semibold tracking-widest text-white/50 uppercase mb-6">
-            Seniority Progress
-          </h3>
-          <div className="flex justify-between items-end mb-3">
+    <div className="mx-auto max-w-[1400px] space-y-6">
+      {/* CRM ASYMMETRIC TWO-COLUMN WORKSPACE */}
+      <div className="grid gap-5 xl:grid-cols-12">
+        {/* LEFT COLUMN (7/12): GREETING + PULSE + SPLIT CARDS */}
+        <div className="space-y-5 xl:col-span-7">
+          {/* Greeting + Headline Stat */}
+          <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div>
-              <p className="font-(--font-display) text-2xl text-white">
-                {seniority === 'Junior' ? 'Senior' : seniority === 'Senior' ? 'Expert' : 'Max Seniority Reached'}
+              <p className="text-xs font-semibold text-[#4B4B52]">
+                Selamat datang kembali, {profile.name.split(' ')[0]}
               </p>
-              {seniority !== 'Expert' && (
-                <p className="text-xs text-white/40 mt-1">
-                  {(targetExp - profile.currentExp).toLocaleString()} EXP needed
+              <h1 className="mt-1 flex flex-wrap items-center gap-2 text-2xl font-bold tracking-tight text-[#0B0B0D] sm:text-3xl">
+                <span className="tabular-nums">{expProgress.toFixed(0)}%</span>
+                <span className="font-semibold text-[#4B4B52]">
+                  {seniority === 'Expert'
+                    ? 'senioritas Expert tercapai'
+                    : `progres menuju ${seniority === 'Junior' ? 'Senior' : 'Expert'}`}
+                </span>
+                {profile.is_approved && <VerifiedBadge className="h-6 w-6" />}
+              </h1>
+              <p className="mt-1 text-xs text-[#4B4B52]">
+                {profile.position ? `${seniority} ${profile.position.title}` : 'Posisi belum ditetapkan'} ·{' '}
+                {profile.position?.category || 'Umum'}
+                {(profile.sharePct ?? 0) > 0 && (
+                  <span className="ml-2 rounded bg-[#0B0B0D] px-2 py-0.5 text-[10px] font-bold text-white">
+                    Pemegang Saham {profile.sharePct}%
+                  </span>
+                )}
+              </p>
+            </div>
+            <div className="flex shrink-0 gap-2">
+              <Link
+                to="/chat"
+                className="inline-flex min-h-[40px] items-center rounded-lg border border-[#0B0B0D]/18 bg-white px-3.5 text-xs font-semibold text-[#0B0B0D] transition-colors hover:bg-[#ECECEA]"
+              >
+                Buka Diskusi
+              </Link>
+              <Link
+                to="/missions"
+                className="inline-flex min-h-[40px] items-center rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold !text-white transition-colors hover:bg-[#27272A]"
+              >
+                Lihat Missions
+              </Link>
+            </div>
+          </header>
+
+          {/* CRM PULSE PANEL */}
+          <section className="rounded-xl border border-[#0B0B0D]/10 bg-white p-6">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-[#0B0B0D]">Ringkasan Kerja</h2>
+              <span className="rounded bg-[#F6F6F5] px-2 py-0.5 text-[11px] font-semibold text-[#4B4B52]">
+                Real-time
+              </span>
+            </div>
+
+            <div className="mt-5 grid grid-cols-2 gap-5 sm:grid-cols-4">
+              <div>
+                <p className="text-2xl font-bold tracking-tight text-[#0B0B0D]">
+                  {activeBriefs.length}
+                  <span className="text-sm font-medium text-[#4B4B52]">/{briefs.length}</span>
                 </p>
-              )}
-              {seniority === 'Expert' && (
-                <p className="text-xs text-white/40 mt-1">
-                  Awaiting Executive Promotion
+                <p className="mt-0.5 text-xs text-[#4B4B52]">Misi aktif</p>
+              </div>
+              <div>
+                <p className="text-2xl font-bold tracking-tight text-[#0B0B0D]">
+                  {availableBriefs.length}
+                  <span className="text-sm font-medium text-[#4B4B52]">/{briefs.length}</span>
                 </p>
+                <p className="mt-0.5 text-xs text-[#4B4B52]">Siap diambil</p>
+              </div>
+              <div>
+                <p className="text-2xl font-bold tracking-tight text-[#0B0B0D]">
+                  {pendingBriefs.length}
+                  <span className="text-sm font-medium text-[#4B4B52]">/{briefs.length}</span>
+                </p>
+                <p className="mt-0.5 text-xs text-[#4B4B52]">Menunggu review</p>
+              </div>
+              <div>
+                <p className="text-2xl font-bold tracking-tight text-[#0B0B0D]">
+                  {completedBriefs.length}
+                  <span className="text-sm font-medium text-[#4B4B52]">/{briefs.length}</span>
+                </p>
+                <p className="mt-0.5 text-xs text-[#4B4B52]">Selesai</p>
+              </div>
+            </div>
+
+            {/* Seniority Track Bar */}
+            <div className="mt-7 space-y-2 border-t border-[#0B0B0D]/8 pt-5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[#0B0B0D]">Progres Senioritas (EXP)</span>
+                <span className="font-bold text-[#0B0B0D]">
+                  {profile.currentExp.toLocaleString('id-ID')} EXP
+                </span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded bg-[#F6F6F5]">
+                <div
+                  className="h-full rounded bg-[#0B0B0D] transition-all duration-500"
+                  style={{ width: `${expProgress}%` }}
+                />
+              </div>
+              <div className="flex justify-between text-[11px] text-[#4B4B52]">
+                <span>{prevExp.toLocaleString('id-ID')} EXP</span>
+                <span>
+                  {seniority !== 'Expert'
+                    ? `Kurang ${(targetExp - profile.currentExp).toLocaleString('id-ID')} EXP`
+                    : 'Batas Expert tercapai'}
+                </span>
+                <span>{targetExp.toLocaleString('id-ID')} EXP</span>
+              </div>
+            </div>
+          </section>
+
+          {/* SHAREHOLDER BUSINESS GROWTH CARD */}
+          {(profile.sharePct ?? 0) > 0 && (
+            <section className="rounded-xl border border-[#0B0B0D]/15 bg-white p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-[#0B0B0D]">
+                    Kepemilikan Saham &amp; Pertumbuhan Bisnis
+                  </h2>
+                  <p className="text-xs text-[#4B4B52]">
+                    Porsi Anda: <strong>{profile.sharePct}%</strong>
+                    {(profile.sharePct ?? 0) > 51 ? ' · Pemegang Saham Mayoritas (Hak Billing Aktif)' : ''}
+                  </p>
+                </div>
+                <Link
+                  to="/finance"
+                  className="inline-flex min-h-[36px] items-center rounded-lg bg-[#0B0B0D] px-3.5 text-xs font-bold !text-white hover:bg-[#27272A]"
+                >
+                  Pantau Pertumbuhan
+                </Link>
+              </div>
+
+              <div className="mt-5 grid grid-cols-2 gap-4 border-t border-[#0B0B0D]/8 pt-4 sm:grid-cols-3">
+                <div>
+                  <p className="text-[11px] font-semibold text-[#4B4B52]">Valuasi Aset Grup</p>
+                  <p className="mt-1 text-lg font-bold text-[#0B0B0D]">
+                    {growthStats ? formatIDR(growthStats.totalValuation, true) : '...'}
+                  </p>
+                  <p className="text-[11px] text-[#4B4B52]">
+                    {growthStats ? `${growthStats.activeAssetsCount} aset aktif` : ''}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-semibold text-[#4B4B52]">Estimasi Nilai Porsi Anda</p>
+                  <p className="mt-1 text-lg font-bold text-[#0B0B0D]">
+                    {growthStats
+                      ? formatIDR(
+                          Math.round((growthStats.totalValuation * (profile.sharePct ?? 0)) / 100),
+                          true
+                        )
+                      : '...'}
+                  </p>
+                  <p className="text-[11px] text-[#4B4B52]">
+                    {profile.shareUnits ? `${profile.shareUnits.toLocaleString('id-ID')} unit` : `${profile.sharePct}%`}
+                  </p>
+                </div>
+                <div className="col-span-2 sm:col-span-1">
+                  <p className="text-[11px] font-semibold text-[#4B4B52]">Kas Masuk Bulan Ini</p>
+                  <p className="mt-1 text-lg font-bold text-[#0B0B0D]">
+                    {growthStats ? formatIDR(growthStats.monthInflow, true) : '...'}
+                  </p>
+                  <p className="text-[11px] text-[#4B4B52]">Dari mutasi bank</p>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* BOTTOM SPLIT ROW (2 CARDS) */}
+          <div className="grid gap-5 md:grid-cols-2">
+            {/* Completion Rate Card */}
+            <section className="flex flex-col justify-between rounded-xl border border-[#0B0B0D]/10 bg-white p-6">
+              <div>
+                <h2 className="text-sm font-bold text-[#0B0B0D]">Rasio Penyelesaian</h2>
+                <p className="mt-3 text-4xl font-bold tracking-tight text-[#0B0B0D]">
+                  {completionPct}%
+                </p>
+                <p className="mt-1 text-xs text-[#4B4B52]">
+                  {completedBriefs.length} dari {briefs.length} misi yang ditugaskan telah selesai.
+                </p>
+              </div>
+              <div className="mt-6 grid grid-cols-3 gap-2 border-t border-[#0B0B0D]/8 pt-4 text-xs">
+                <div>
+                  <span className="block font-bold text-[#0B0B0D]">{availableBriefs.length}</span>
+                  <span className="text-[#4B4B52]">Tersedia</span>
+                </div>
+                <div>
+                  <span className="block font-bold text-[#0B0B0D]">{activeBriefs.length}</span>
+                  <span className="text-[#4B4B52]">Berjalan</span>
+                </div>
+                <div>
+                  <span className="block font-bold text-[#0B0B0D]">{pendingBriefs.length}</span>
+                  <span className="text-[#4B4B52]">Review</span>
+                </div>
+              </div>
+            </section>
+
+            {/* Quick Panduan Jabatan Card */}
+            <section className="flex flex-col justify-between rounded-xl border border-[#0B0B0D]/10 bg-white p-6">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-bold text-[#0B0B0D]">Panduan &amp; Arah Koordinasi</h2>
+                  <Link to="/guides" className="text-xs font-semibold text-[#0B0B0D] underline underline-offset-2">
+                    Buka
+                  </Link>
+                </div>
+                <p className="mt-2.5 text-xs leading-relaxed text-[#4B4B52]">
+                  Lihat tugas utama, batas wewenang, jalur koordinasi antar divisi, dan unduh PDF handbook jabatan Anda.
+                </p>
+              </div>
+              <Link
+                to="/guides"
+                className="mt-6 inline-flex min-h-[40px] items-center justify-center rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-4 text-xs font-bold text-[#0B0B0D] transition-colors hover:bg-[#0B0B0D] hover:!text-white"
+              >
+                Buka Handbook &amp; PDF
+              </Link>
+            </section>
+          </div>
+        </div>
+
+        {/* RIGHT COLUMN (5/12): SALDO + ONGOING MISSIONS WITH STEP TRACK */}
+        <div className="space-y-5 xl:col-span-5">
+          {/* Saldo Card */}
+          <section className="on-dark flex flex-col justify-between rounded-xl bg-[#0B0B0D] p-6 text-white">
+            <div>
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-semibold text-white/70">Saldo Tersedia</h2>
+                <Link to="/finance" className="text-[11px] font-semibold text-white/80 underline underline-offset-2 hover:text-white">
+                  Laporan Keuangan
+                </Link>
+              </div>
+              <p className="mt-2 text-3xl font-extrabold tracking-tight sm:text-4xl">
+                Rp {profile.balanceIdr.toLocaleString('id-ID')}
+              </p>
+              <p className="mt-1 text-xs text-white/65">
+                Saldo insentif &amp; bonus langsung (IDR)
+              </p>
+
+              {withdrawals.length > 0 && (
+                <div className="mt-5 space-y-2 border-t border-white/15 pt-4">
+                  <p className="text-[11px] font-semibold text-white/65">Riwayat Penarikan Terbaru</p>
+                  {withdrawals.slice(0, 3).map((w) => (
+                    <div key={w.id} className="flex items-center justify-between text-xs">
+                      <span className="text-white/75">
+                        {new Date(w.created_at).toLocaleDateString('id-ID')}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-white">
+                          Rp {Number(w.amount_rvc || 0).toLocaleString('id-ID')}
+                        </span>
+                        <span className="rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-white">
+                          {w.status}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
-            <p className="font-mono text-sm text-[#d0b06f]">
-              {expProgress.toFixed(1)}%
-            </p>
-          </div>
-          
-          <div className="h-3 w-full bg-black/40 rounded-full overflow-hidden border border-white/5">
-            <div 
-              className="h-full bg-linear-to-r from-[#d0b06f]/40 to-[#d0b06f] rounded-full transition-all duration-1000 ease-out"
-              style={{ width: `${expProgress}%` }}
-            />
-          </div>
-        </div>
 
-        {/* BALANCE WIDGET */}
-        <div className="rounded-3xl border border-[#d0b06f]/20 bg-[#d0b06f]/5 p-6 sm:p-8 flex flex-col justify-between">
-          <div>
-            <h3 className="text-xs font-semibold tracking-widest text-[#d0b06f]/70 uppercase mb-2">
-              Available Balance
-            </h3>
-            <p className="font-(--font-display) text-4xl text-white">
-              <span className="text-xl text-[#d0b06f]">RVC</span> {profile.totalRVC.toLocaleString()}
-            </p>
-            <p className="text-xs text-white/40 mt-2 mb-4">
-              ≈ Rp {(profile.totalRVC * 10).toLocaleString('id-ID')}
-            </p>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!profile.paymentChannelId) {
+                  await showAlert(
+                    'Lengkapi informasi rekening pembayaran di halaman My Profile sebelum menarik dana.',
+                    'Rekening Belum Diisi'
+                  )
+                  return
+                }
+                setIsWithdrawModalOpen(true)
+              }}
+              className="mt-6 min-h-[42px] w-full rounded-lg bg-white px-4 text-xs font-bold text-[#0B0B0D] transition-colors hover:bg-[#ECECEA]"
+            >
+              Ajukan Penarikan
+            </button>
+          </section>
 
-            {withdrawals.length > 0 && (
-              <div className="space-y-2 mt-4 pt-4 border-t border-[#d0b06f]/10">
-                <p className="text-[10px] font-bold tracking-widest text-[#d0b06f]/50 uppercase mb-2">Recent Withdrawals</p>
-                {withdrawals.slice(0, 2).map((w) => (
-                  <div key={w.id} className="flex justify-between items-center text-xs">
-                    <span className="text-white/60">{new Date(w.created_at).toLocaleDateString()}</span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-white">RVC {w.amount_rvc}</span>
-                      <span className={`px-1.5 py-0.5 rounded text-[9px] uppercase tracking-wider font-bold ${
-                        w.status === 'pending' ? 'bg-blue-500/20 text-blue-400' :
-                        w.status === 'approved' ? 'bg-green-500/20 text-green-400' :
-                        'bg-red-500/20 text-red-400'
-                      }`}>
-                        {w.status}
+          {/* Ongoing Missions List with CRM Step Dots */}
+          <section className="rounded-xl border border-[#0B0B0D]/10 bg-white p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-[#0B0B0D]">Misi Berjalan</h2>
+              <Link to="/missions" className="text-xs font-semibold text-[#0B0B0D] underline underline-offset-2">
+                Semua ({briefs.length})
+              </Link>
+            </div>
+
+            {briefs.length > 0 ? (
+              <div className="divide-y divide-[#0B0B0D]/8">
+                {briefs.slice(0, 5).map((brief) => {
+                  const step =
+                    brief.status === 'completed'
+                      ? 3
+                      : brief.status === 'pending_review'
+                        ? 2
+                        : brief.status === 'in_progress'
+                          ? 1
+                          : 0
+                  const statusText =
+                    brief.status === 'completed'
+                      ? 'Selesai'
+                      : brief.status === 'pending_review'
+                        ? 'Review'
+                        : brief.status === 'in_progress'
+                          ? 'Aktif'
+                          : 'Tersedia'
+
+                  return (
+                    <Link
+                      key={brief.id}
+                      to={`/missions/${brief.id}`}
+                      className="flex items-center justify-between gap-3 py-3.5 first:pt-0 last:pb-0 transition-colors hover:opacity-75"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-bold text-[#0B0B0D]">{brief.title}</p>
+                        <p className="text-[11px] text-[#4B4B52]">
+                          Tenggat: {brief.deadline_date || brief.deadline || '-'} · +{brief.rewardExp} EXP
+                        </p>
+                      </div>
+
+                      {/* CRM Inline 3-dot progress stepper */}
+                      <div className="hidden items-center gap-1 sm:flex" aria-hidden="true">
+                        {[1, 2, 3].map((dot) => (
+                          <span
+                            key={dot}
+                            className={`flex items-center ${dot < 3 ? 'gap-1' : ''}`}
+                          >
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                step >= dot ? 'bg-[#0B0B0D]' : 'bg-[#0B0B0D]/15'
+                              }`}
+                            />
+                            {dot < 3 && (
+                              <span
+                                className={`h-0.5 w-3 ${
+                                  step > dot ? 'bg-[#0B0B0D]' : 'bg-[#0B0B0D]/12'
+                                }`}
+                              />
+                            )}
+                          </span>
+                        ))}
+                      </div>
+
+                      <span className="shrink-0 rounded bg-[#F6F6F5] px-2 py-0.5 text-[11px] font-semibold text-[#0B0B0D]">
+                        {statusText}
                       </span>
-                    </div>
-                  </div>
-                ))}
+                    </Link>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="rounded-lg border border-dashed border-[#0B0B0D]/20 bg-[#F6F6F5]/70 py-8 text-center">
+                <p className="text-xs font-semibold text-[#4B4B52]">Belum ada misi yang ditugaskan.</p>
               </div>
             )}
-          </div>
-          <button 
-            onClick={async () => {
-              if (!profile.paymentChannelId) {
-                await showAlert('Please complete your Payment Information in your Profile before withdrawing.', 'Payment Info Missing')
-                return
-              }
-              setIsWithdrawModalOpen(true)
-            }}
-            className="mt-6 w-full rounded-xl bg-[#d0b06f]/10 py-3 text-xs font-semibold tracking-widest text-[#d0b06f] uppercase transition-colors hover:bg-[#d0b06f]/20 border border-[#d0b06f]/20"
-          >
-            Withdraw
-          </button>
+          </section>
         </div>
       </div>
 
+      {/* WITHDRAW MODAL */}
       {isWithdrawModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-3xl border border-white/10 bg-[#0a0a0a] p-8 shadow-2xl relative overflow-hidden">
-            <div className="absolute top-0 left-0 w-full h-1 bg-linear-to-r from-transparent via-[#d0b06f] to-transparent opacity-50"></div>
-            
-            <h2 className="font-(--font-display) text-2xl text-white mb-2">Withdraw RVC</h2>
-            <p className="text-sm text-white/60 mb-6">Enter the amount of RVC you want to convert to IDR.</p>
-            
-            <div className="bg-[#d0b06f]/5 border border-[#d0b06f]/20 rounded-2xl p-4 mb-6">
-              <div className="flex justify-between text-sm mb-1">
-                <span className="text-white/60">Available RVC</span>
-                <span className="text-white font-bold">{profile.totalRVC.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between text-sm">
-                <span className="text-white/60">Conversion Rate</span>
-                <span className="text-[#d0b06f] font-bold">1 RVC = Rp 10</span>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="withdraw-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-[#0B0B0D]/12 bg-white p-6 text-[#0B0B0D] shadow-xl">
+            <h2 id="withdraw-title" className="text-lg font-bold text-[#0B0B0D]">
+              Ajukan Penarikan
+            </h2>
+            <p className="mt-1 text-xs text-[#4B4B52]">
+              Masukkan nominal Rupiah yang ingin ditarik ke rekening Anda.
+            </p>
+
+            <div className="mt-4 rounded-lg bg-[#F6F6F5] p-3.5 text-xs">
+              <div className="flex justify-between">
+                <span className="text-[#4B4B52]">Saldo tersedia</span>
+                <span className="font-bold text-[#0B0B0D]">
+                  Rp {profile.balanceIdr.toLocaleString('id-ID')}
+                </span>
               </div>
             </div>
 
-            <form onSubmit={handleWithdraw} className="space-y-4">
+            <form onSubmit={handleWithdraw} className="mt-5 space-y-4">
               <div>
-                <label className="block text-xs font-semibold tracking-widest text-white/40 uppercase mb-2">Amount to Withdraw</label>
-                <div className="relative">
-                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-white/40 font-bold">RVC</span>
-                  <input 
-                    type="number" 
-                    min="100"
-                    max={profile.totalRVC}
-                    required
-                    value={withdrawAmount}
-                    onChange={e => setWithdrawAmount(e.target.value ? Number(e.target.value) : '')}
-                    className="w-full rounded-xl bg-black/60 border border-white/10 pl-14 pr-4 py-3 text-lg text-white outline-none focus:border-[#d0b06f] transition-colors"
-                    placeholder="0"
-                  />
-                </div>
+                <label htmlFor="withdraw-amount" className="mb-1.5 block text-xs font-semibold text-[#27272A]">
+                  Nominal Penarikan (Rp)
+                </label>
+                <input
+                  id="withdraw-amount"
+                  type="number"
+                  min="10000"
+                  max={profile.balanceIdr}
+                  required
+                  value={withdrawAmount}
+                  onChange={(e) => setWithdrawAmount(e.target.value ? Number(e.target.value) : '')}
+                  className="min-h-[44px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3.5 py-2 text-base font-bold text-[#0B0B0D] focus:border-[#0B0B0D] focus:bg-white"
+                  placeholder="50000"
+                />
                 {typeof withdrawAmount === 'number' && withdrawAmount > 0 && (
-                  <p className="text-xs text-[#d0b06f] mt-2 text-right">
-                    You will receive: Rp {(withdrawAmount * 10).toLocaleString('id-ID')}
+                  <p className="mt-1.5 text-right text-xs font-semibold text-[#0B0B0D]">
+                    Total penarikan: Rp {withdrawAmount.toLocaleString('id-ID')}
                   </p>
                 )}
               </div>
 
-              <div className="pt-4 flex gap-3">
-                <button 
-                  type="button" 
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
                   onClick={() => setIsWithdrawModalOpen(false)}
-                  className="flex-1 py-3 rounded-xl bg-white/5 hover:bg-white/10 text-sm font-semibold text-white transition-colors"
+                  className="min-h-[44px] flex-1 rounded-lg border border-[#0B0B0D]/20 bg-white text-xs font-semibold text-[#0B0B0D] hover:bg-[#F6F6F5]"
                 >
-                  Cancel
+                  Batal
                 </button>
-                <button 
-                  type="submit" 
-                  disabled={isWithdrawing || !withdrawAmount || withdrawAmount <= 0 || withdrawAmount > profile.totalRVC}
-                  className="flex-1 py-3 rounded-xl bg-[#d0b06f] hover:bg-[#d0b06f]/80 disabled:opacity-50 disabled:hover:bg-[#d0b06f] text-sm font-semibold text-black transition-colors"
+                <button
+                  type="submit"
+                  disabled={
+                    isWithdrawing ||
+                    !withdrawAmount ||
+                    withdrawAmount <= 0 ||
+                    withdrawAmount > profile.balanceIdr
+                  }
+                  className="min-h-[44px] flex-1 rounded-lg bg-[#0B0B0D] text-xs font-bold text-white hover:bg-[#27272A] disabled:opacity-45"
                 >
-                  {isWithdrawing ? 'Processing...' : 'Confirm'}
+                  {isWithdrawing ? 'Memproses...' : 'Konfirmasi'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* ACTIVE BRIEFS */}
-        <div className="rounded-3xl border border-white/10 bg-white/5 p-6 sm:p-8">
-          <div className="flex justify-between items-center mb-6">
-            <h2 className="text-sm font-semibold tracking-widest text-white/80 uppercase">
-              Active Missions
-            </h2>
-            <Link to="/missions" className="text-xs text-[#d0b06f] hover:underline">
-              View All
-            </Link>
-          </div>
-
-          {activeBriefs.length > 0 ? (
-            <div className="space-y-4">
-              {activeBriefs.map(brief => (
-                <div key={brief.id} className="p-4 rounded-2xl bg-black/20 border border-white/5">
-                  <h4 className="font-semibold text-white mb-1">{brief.title}</h4>
-                  <p className="text-xs text-white/50 mb-3">{brief.deadline}</p>
-                  <div className="flex gap-3">
-                    <span className="text-[10px] tracking-wider text-green-400 bg-green-400/10 px-2 py-1 rounded-md">
-                      +{brief.rewardExp} EXP
-                    </span>
-                    <span className="text-[10px] tracking-wider text-[#d0b06f] bg-[#d0b06f]/10 px-2 py-1 rounded-md">
-                      +RVC {brief.rewardRVC}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="py-8 text-center border border-dashed border-white/10 rounded-2xl">
-              <p className="text-sm text-white/40">No active missions right now.</p>
-              <Link to="/missions" className="mt-2 inline-block text-xs text-[#d0b06f] hover:underline">
-                Browse available missions
-              </Link>
-            </div>
-          )}
-        </div>
-
-        {/* JOB GUIDES WIDGET */}
-        <div className="rounded-3xl border border-white/10 bg-white/5 p-6 sm:p-8">
-          <div className="flex justify-between items-center mb-6">
-            <h2 className="text-sm font-semibold tracking-widest text-white/80 uppercase">
-              Job Guides
-            </h2>
-            <Link to="/guides" className="text-xs text-[#d0b06f] hover:underline">
-              Open Guides
-            </Link>
-          </div>
-          
-          <div className="space-y-4">
-            <div className="p-4 rounded-2xl border border-[#d0b06f]/30 bg-[#d0b06f]/5">
-              <div className="flex items-start gap-4">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#d0b06f]/20 text-[#d0b06f]">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
-                  </svg>
-                </div>
-                <div>
-                  <p className="text-xs text-[#d0b06f] tracking-widest uppercase mb-1">Manuals & SOPs</p>
-                  <p className="text-sm text-white/80">Read your assigned job guides to understand your responsibilities.</p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
   )
 }

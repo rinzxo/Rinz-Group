@@ -42,7 +42,7 @@ export type JobBrief = {
   deadline_date?: string // Exact Date string (YYYY-MM-DD)
   status: MissionStatus
   rewardExp: number
-  rewardRVC: number
+  rewardIdr: number
   submissionLink?: string
   
   // Targeting
@@ -51,6 +51,14 @@ export type JobBrief = {
   targetPositionId?: string
   targetEmployeeId?: string
   createdBy?: string
+
+  // PSA Work Coordination links
+  accountId?: string | null
+  contractId?: string | null
+  ticketId?: string | null
+  priority?: 'low' | 'medium' | 'high' | 'critical'
+  estimatedHours?: number
+  billableRateIdr?: number
 }
 
 export type JobPosition = {
@@ -63,6 +71,57 @@ export type JobPosition = {
   max_rvc?: number
 }
 
+export type Division = {
+  id: string
+  slug: string
+  name: string
+  description: string
+  order_idx: number
+}
+
+export type DivisionMember = {
+  id: string
+  division_id: string
+  employee_id: string
+  role_in_division: 'lead' | 'member' | 'guest'
+  employee_profiles?: {
+    id: string
+    name: string
+    avatar_url: string | null
+    is_approved: boolean
+    job_positions?: { title: string } | { title: string }[] | null
+  } | null
+}
+
+export type ChatChannel = {
+  id: string
+  division_id: string | null
+  slug: string
+  name: string
+  description: string
+  is_announcement: boolean
+  is_private: boolean
+  created_by?: string | null
+  order_idx: number
+}
+
+export type ChannelMessage = {
+  id: string
+  channel_id: string
+  sender_id: string
+  content: string
+  image_url?: string | null
+  reply_to_id?: string | null
+  is_pinned: boolean
+  created_at: string
+  employee_profiles?: {
+    name: string
+    avatar_url: string | null
+    is_approved?: boolean
+    job_positions?: { title: string } | { title: string }[] | null
+  } | null
+}
+
 export type CalendarEvent = {
   id: string
   employee_id: string
@@ -71,13 +130,20 @@ export type CalendarEvent = {
   event_date: string // YYYY-MM-DD
 }
 
+export type AppRole =
+  | 'holding_admin'
+  | 'finance'
+  | 'marketing_sales'
+  | 'unit_lead'
+  | 'delivery_staff'
+  | 'client'
+
 export type EmployeeProfile = {
   id: string
   email?: string
   name: string
-  level: number
   currentExp: number
-  totalRVC: number
+  balanceIdr: number
   is_approved: boolean
   position?: JobPosition | null
   paymentChannelId?: string | null
@@ -86,6 +152,11 @@ export type EmployeeProfile = {
   identityCardUrl?: string | null
   nda_signed_at?: string | null
   phoneNumber?: string | null
+  appRole: AppRole
+  accountId?: string | null
+  hourlyCostIdr?: number
+  sharePct?: number
+  shareUnits?: number
 }
 
 // Seniority logic based on EXP within the same position

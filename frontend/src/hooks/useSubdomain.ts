@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { Capacitor } from '@capacitor/core'
 import type { SubdomainMode } from '../types/portfolio'
 
 export type SubdomainState = {
@@ -14,6 +15,17 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1'])
 function parseHostname(hostname: string): SubdomainState {
   const safeHostname = hostname.toLowerCase()
   const configuredRoot = (import.meta.env.VITE_ROOT_DOMAIN ?? 'rinzgroup.com').toLowerCase()
+
+  if (Capacitor.isNativePlatform()) {
+    return {
+      hostname: safeHostname,
+      mode: 'member',
+      slug: 'member',
+      isLocalhost: false,
+      rootDomain: configuredRoot,
+    }
+  }
+
   const isLocalhost = LOCAL_HOSTS.has(safeHostname) || safeHostname.endsWith('.localhost')
 
   const extractSlug = (host: string, suffix: string) => {

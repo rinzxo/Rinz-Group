@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "48294529403",
+    "project_id": "rinzgroup",
+    "storage_bucket": "rinzgroup.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:48294529403:android:0e2a32feb2c91a502395de",
+        "android_client_info": {
+          "package_name": "id.biz.rinzgroup.member"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDxlNq9drrvbIYyQ3rUzx4kO1shZrKy4Ow"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
