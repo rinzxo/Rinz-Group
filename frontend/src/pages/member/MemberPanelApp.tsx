@@ -1,6 +1,6 @@
 // @ts-nocheck - Workaround for IDE caching issue on newly created files
 import { Suspense, lazy } from 'react'
-import { BrowserRouter, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { MainHubSkeleton } from '../../components/Skeleton'
 import { MemberLayout } from './MemberLayout'
 import { MemberProvider } from '../../context/MemberContext'
@@ -69,6 +69,7 @@ export function MemberPanelApp() {
               <Route path="app-docs" element={<AdminKitaAturDocsPage />} />
               <Route path="chat" element={<ChatPage />} />
             </Route>
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>
       </BrowserRouter>
