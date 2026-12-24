@@ -5,7 +5,9 @@ const config: CapacitorConfig = {
   appName: 'Rinz Group',
   webDir: 'dist',
   server: {
+    url: 'https://member.rinzgroup.biz.id',
     androidScheme: 'https',
+    cleartext: false,
   },
   plugins: {
     PushNotifications: {
