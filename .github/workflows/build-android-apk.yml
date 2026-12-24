@@ -42,7 +42,12 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL || 'https://api.rinzgroup.biz.id/api' }}
           VITE_ROOT_DOMAIN: ${{ secrets.VITE_ROOT_DOMAIN || 'rinzgroup.biz.id' }}
-        run: npm run build
+        run: |
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_ANON_KEY" ]; then
+            echo "ERROR: GitHub Secret VITE_SUPABASE_URL atau VITE_SUPABASE_ANON_KEY belum diisi!"
+            exit 1
+          fi
+          npm run build
 
       - name: Write google-services.json from secret (optional override)
         working-directory: frontend
