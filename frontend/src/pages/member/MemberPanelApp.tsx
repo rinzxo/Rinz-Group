@@ -16,6 +16,7 @@ const ProfilePage = lazy(() => import('./ProfilePage').then((m) => ({ default: m
 
 const AdminLayout = lazy(() => import('../admin/AdminLayout').then((m) => ({ default: m.AdminLayout })))
 const AdminDashboardPage = lazy(() => import('../admin/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage })))
+const AdminAttendancePage = lazy(() => import('../admin/AdminAttendancePage').then((m) => ({ default: m.AdminAttendancePage })))
 const AdminGuidesPage = lazy(() => import('../admin/AdminGuidesPage').then((m) => ({ default: m.AdminGuidesPage })))
 const AdminPositionsPage = lazy(() => import('../admin/AdminPositionsPage').then((m) => ({ default: m.AdminPositionsPage })))
 const AdminPayrollPage = lazy(() => import('../admin/AdminPayrollPage').then((m) => ({ default: m.AdminPayrollPage })))
@@ -61,6 +62,7 @@ export function MemberPanelApp() {
             </Route>
             <Route path="/admin" element={<AdminLayout />}>
               <Route index element={<AdminDashboardPage />} />
+              <Route path="attendance" element={<AdminAttendancePage />} />
               <Route path="guides" element={<AdminGuidesPage />} />
               <Route path="positions" element={<AdminPositionsPage />} />
               <Route path="payroll" element={<AdminPayrollPage />} />

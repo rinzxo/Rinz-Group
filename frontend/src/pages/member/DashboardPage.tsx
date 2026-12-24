@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../../services/supabase'
 import { formatIDR } from '../../services/finance'
 import { VerifiedBadge } from '../../components/VerifiedBadge'
+import { DailyAttendanceCard } from '../../components/DailyAttendanceCard'
 import { useUI } from '../../context/UIContext'
 
 export function DashboardPage() {
@@ -179,6 +180,9 @@ export function DashboardPage() {
               </Link>
             </div>
           </header>
+
+          {/* DAILY FLEXIBLE ATTENDANCE & PROGRESS */}
+          <DailyAttendanceCard />
 
           {/* CRM PULSE PANEL */}
           <section className="rounded-xl border border-[#0B0B0D]/10 bg-white p-6">

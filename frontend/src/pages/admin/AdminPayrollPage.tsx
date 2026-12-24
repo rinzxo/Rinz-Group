@@ -11,6 +11,7 @@ import { supabase } from '../../services/supabase'
 import { useUI } from '../../context/UIContext'
 import { uploadToCloudinary } from '../../services/cloudinary'
 import { sendPushNotification } from '../../services/notify'
+import { fetchMonthlyAttendanceCounts } from '../../services/attendance'
 
 type PayrollRun = {
   id: string
@@ -73,6 +74,7 @@ export function AdminPayrollPage() {
 
   const [edits, setEdits] = useState<Record<string, RowEdit>>({})
   const [savingIds, setSavingIds] = useState<Record<string, boolean>>({})
+  const [attendanceMap, setAttendanceMap] = useState<Record<string, { presentDays: number; completedDays: number }>>({})
 
   // Pay modal
   const [payingItem, setPayingItem] = useState<PayrollItem | null>(null)
@@ -127,13 +129,17 @@ export function AdminPayrollPage() {
     }
 
     setRun(runRow as PayrollRun)
-    const { data: itemRows } = await supabase
-      .from('payroll_items')
-      .select('*, employee_profiles(name, email, payment_account, payment_channels(name))')
-      .eq('payroll_run_id', runRow.id)
-      .order('status', { ascending: true })
+    const [{ data: itemRows }, attCounts] = await Promise.all([
+      supabase
+        .from('payroll_items')
+        .select('*, employee_profiles(name, email, payment_account, payment_channels(name))')
+        .eq('payroll_run_id', runRow.id)
+        .order('status', { ascending: true }),
+      fetchMonthlyAttendanceCounts(month),
+    ])
 
     setItems((itemRows || []) as PayrollItem[])
+    setAttendanceMap(attCounts)
     setIsLoading(false)
   }
 
@@ -388,9 +394,14 @@ export function AdminPayrollPage() {
                       }`}
                     >
                       <td className="px-5 py-3.5">
-                        <p className="font-bold text-[#0B0B0D]">
-                          {item.employee_profiles?.name || '-'}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-bold text-[#0B0B0D]">
+                            {item.employee_profiles?.name || '-'}
+                          </p>
+                          <span className="rounded bg-[#F6F6F5] px-1.5 py-0.5 text-[10px] font-semibold text-[#4B4B52]">
+                            Hadir: {attendanceMap[item.employee_id]?.presentDays || 0} hr
+                          </span>
+                        </div>
                         <p className="text-xs text-[#4B4B52]">{item.position_title}</p>
                         <p className="mt-0.5 font-mono text-[11px] text-[#4B4B52]">
                           {item.employee_profiles?.payment_channels?.name || 'Rekening belum diatur'}

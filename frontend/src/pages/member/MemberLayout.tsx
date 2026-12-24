@@ -20,6 +20,7 @@ import {
 } from '@phosphor-icons/react'
 import { useMember } from '../../context/MemberContext'
 import { NdaGateway } from '../../components/NdaGateway'
+import { AttendanceGateway } from '../../components/AttendanceGateway'
 
 type NavIconItem = {
   to: string
@@ -299,6 +300,7 @@ export function MemberLayout() {
         {/* Main Content Canvas */}
         <main className="min-w-0 flex-1 overflow-y-auto p-4 pb-28 sm:p-6 sm:pb-28 lg:p-8 lg:pb-8">
           <NdaGateway>
+            <AttendanceGateway />
             <AnimatePresence mode="wait">
               <motion.div
                 key={location.pathname}

@@ -7,6 +7,7 @@ import {
   ChartBar,
   ChatsCircle,
   CheckSquareOffset,
+  ClockUser,
   FileText,
   Gift,
   List,
@@ -59,6 +60,7 @@ export function AdminLayout() {
 
   const allItems: AdminNavItem[] = [
     { to: '/admin', label: 'HR Management', end: true, show: true, Icon: UsersThree },
+    { to: '/admin/attendance', label: 'Kehadiran & Progres', show: true, Icon: ClockUser },
     { to: '/admin/positions', label: 'Jabatan & Gaji', show: isChairman, Icon: ShieldCheck },
     { to: '/admin/payroll', label: 'Payroll Bulanan', show: isChairman || isFinanceAuditor, Icon: Money },
     { to: '/admin/bonus', label: 'Direct Bonus', show: isChairman, Icon: Gift },
@@ -72,6 +74,7 @@ export function AdminLayout() {
 
   const primaryTabs = [
     { to: '/admin', label: 'HR Roster', end: true },
+    { to: '/admin/attendance', label: 'Kehadiran' },
     ...(isChairman || isFinanceAuditor ? [{ to: '/admin/payroll', label: 'Payroll' }] : []),
     { to: '/admin/missions', label: 'Missions' },
     { to: '/admin/withdrawals', label: 'Withdrawals' },
