@@ -1,6 +1,6 @@
-import { getApp, getApps, initializeApp } from 'firebase/app'
-import { GoogleAuthProvider, getAuth } from 'firebase/auth'
-import { getFirestore } from 'firebase/firestore'
+import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app'
+import { GoogleAuthProvider, getAuth, type Auth } from 'firebase/auth'
+import { getFirestore, type Firestore } from 'firebase/firestore'
 
 function readEnv(key: string) {
   return import.meta.env[key]?.trim?.() ?? ''
@@ -15,10 +15,24 @@ const firebaseConfig = {
   appId: readEnv('VITE_FIREBASE_APP_ID'),
 }
 
-const app = getApps().length ? getApp() : initializeApp(firebaseConfig)
+const hasFirebaseConfig = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId)
 
-export const auth = getAuth(app)
-export const db = getFirestore(app)
+let app: FirebaseApp | null = null
+let authInstance: Auth | null = null
+let dbInstance: Firestore | null = null
+
+if (hasFirebaseConfig) {
+  try {
+    app = getApps().length ? getApp() : initializeApp(firebaseConfig)
+    authInstance = getAuth(app)
+    dbInstance = getFirestore(app)
+  } catch (err) {
+    console.warn('Firebase client init skipped:', err)
+  }
+}
+
+export const auth = authInstance as Auth
+export const db = dbInstance as Firestore
 
 export const googleProvider = new GoogleAuthProvider()
 googleProvider.setCustomParameters({ prompt: 'select_account' })
