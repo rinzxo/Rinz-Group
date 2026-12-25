@@ -34,7 +34,13 @@ import { CustomSelect } from '../../components/ui/CustomSelect'
 type ActiveView = 'chat' | 'templates' | 'archive'
 
 type ProposedAction = {
-  type: 'delegate_mission' | 'create_contract' | 'generate_document' | 'broadcast_announcement'
+  type:
+    | 'delegate_mission'
+    | 'create_contract'
+    | 'generate_document'
+    | 'broadcast_announcement'
+    | 'create_calendar_event'
+    | 'create_board_proposal'
   summary: string
   payload: Record<string, any>
 }
@@ -44,6 +50,7 @@ type ChatTurn = {
   role: 'user' | 'assistant'
   content: string
   viaVoice?: boolean
+  usedTools?: Array<{ name: string; label: string }>
   proposedAction?: ProposedAction | null
   actionStatus?: 'pending' | 'executed' | 'cancelled'
   actionResultNote?: string
@@ -172,6 +179,7 @@ export function ExecutiveAgentPage() {
   const [accounts, setAccounts] = useState<Array<{ id: string; name: string; code: string }>>([])
   const [opsSummary, setOpsSummary] = useState<Record<string, unknown>>({})
   const [payrollSummary, setPayrollSummary] = useState<Record<string, unknown>>({})
+  const [extraContext, setExtraContext] = useState<Record<string, unknown>>({})
   const [templates, setTemplates] = useState<DocTemplate[]>([])
   const [archiveDocs, setArchiveDocs] = useState<GeneratedDoc[]>([])
 
@@ -261,12 +269,18 @@ export function ExecutiveAgentPage() {
       contractsRes,
       missionsRes,
       mutationsRes,
+      businessAssetsRes,
+      equityRes,
+      boardRes,
+      withdrawalsRes,
+      eventsRes,
+      banksRes,
       tplRes,
       docRes,
     ] = await Promise.all([
       supabase
         .from('employee_profiles')
-        .select('id, name, app_role, rvc_balance, share_pct, job_positions(title, salary_rvc)')
+        .select('id, name, app_role, total_rvc, share_pct, job_positions(title, salary_rvc)')
         .eq('is_approved', true)
         .neq('app_role', 'client')
         .order('name'),
@@ -286,6 +300,12 @@ export function ExecutiveAgentPage() {
         .eq('status', 'active'),
       supabase.from('job_briefs').select('id, title, deadline, reward_rvc').order('created_at', { ascending: false }).limit(15),
       supabase.from('bank_mutations').select('type, amount_idr'),
+      supabase.from('business_assets').select('*').order('ownership_pct', { ascending: false }),
+      supabase.from('equity_holdings').select('holder_name, share_pct').order('share_pct', { ascending: false }),
+      supabase.from('board_proposals').select('id, title, status, category, created_at').order('created_at', { ascending: false }).limit(10),
+      supabase.from('withdrawals').select('id, amount_rvc, status, created_at').order('created_at', { ascending: false }).limit(15),
+      supabase.from('calendar_events').select('title, event_date, description').gte('event_date', today).order('event_date', { ascending: true }).limit(10),
+      supabase.from('company_bank_accounts').select('bank_name, account_number, account_holder, is_default'),
       supabase.from('executive_doc_templates').select('*').order('created_at', { ascending: false }),
       supabase.from('executive_generated_docs').select('*').order('created_at', { ascending: false }).limit(50),
     ])
@@ -298,7 +318,7 @@ export function ExecutiveAgentPage() {
         app_role: e.app_role || 'delivery_staff',
         position: jp?.title || '-',
         salary_idr: Number(jp?.salary_rvc || 0),
-        balance_idr: Number(e.rvc_balance || 0),
+        balance_idr: Number(e.total_rvc || 0),
         share_pct: Number(e.share_pct || 0),
       }
     })
@@ -387,6 +407,15 @@ export function ExecutiveAgentPage() {
       })),
     })
 
+    setExtraContext({
+      businessAssets: businessAssetsRes.data || [],
+      equityHoldings: equityRes.data || [],
+      boardProposals: boardRes.data || [],
+      withdrawals: withdrawalsRes.data || [],
+      upcomingEvents: eventsRes.data || [],
+      companyBanks: banksRes.data || [],
+    })
+
     if (!tplRes.error && tplRes.data) setTemplates(tplRes.data as DocTemplate[])
     if (!docRes.error && docRes.data) setArchiveDocs(docRes.data as GeneratedDoc[])
   }
@@ -472,6 +501,7 @@ export function ExecutiveAgentPage() {
     accounts,
     opsSummary,
     payrollSummary,
+    ...extraContext,
     templates: templates.map((t) => ({
       id: t.id,
       name: t.name,
@@ -585,6 +615,7 @@ export function ExecutiveAgentPage() {
           id: 'a-' + Date.now(),
           role: 'assistant',
           content: replyText,
+          usedTools: Array.isArray(data.used_tools) ? data.used_tools : [],
           proposedAction: data.proposed_action || null,
           actionStatus: data.proposed_action ? 'pending' : undefined,
         },
@@ -762,6 +793,29 @@ export function ExecutiveAgentPage() {
         }
         await sendPushNotification('all', p.title || 'Pengumuman Direktur Umum', String(p.content || ''), '/chat')
         resultNote = `Pengumuman "${p.title || 'Direktur'}" telah dipublikasikan & dikirim ke seluruh tim.`
+      } else if (action.type === 'create_calendar_event') {
+        const { error } = await supabase.from('calendar_events').insert([
+          {
+            title: p.title || 'Agenda Baru',
+            description: p.description || '',
+            event_date: p.event_date || getWibParts().dateStr,
+            created_by: profile?.id || null,
+          },
+        ])
+        if (error) throw error
+        resultNote = `Agenda "${p.title}" pada ${p.event_date || getWibParts().dateStr} sudah masuk Kalender.`
+      } else if (action.type === 'create_board_proposal') {
+        const { error } = await supabase.from('board_proposals').insert([
+          {
+            title: p.title || 'Proposal Board Baru',
+            description: p.description || '',
+            category: p.category || 'kebijakan',
+            status: 'open',
+            created_by: profile?.id || null,
+          },
+        ])
+        if (error) throw error
+        resultNote = `Proposal "${p.title}" telah diajukan ke Board of Executive untuk voting.`
       }
 
       updateThreadMessages(activeThreadId, (prev) =>
@@ -1266,6 +1320,18 @@ export function ExecutiveAgentPage() {
                               <Sparkle size={14} weight="fill" />
                             </div>
                             <div className="min-w-0 flex-1 space-y-3">
+                              {msg.usedTools && msg.usedTools.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {msg.usedTools.map((t, idx) => (
+                                    <span
+                                      key={`${t.name}-${idx}`}
+                                      className="inline-flex items-center gap-1 rounded-full border border-[#0B0B0D]/12 bg-white px-2.5 py-0.5 text-[10px] font-semibold text-[#4B4B52]"
+                                    >
+                                      {t.name === 'web_search' ? 'Web Search' : 'HTTP Fetch'}: {t.label}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                               <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#0B0B0D] break-words [overflow-wrap:anywhere]">
                                 {msg.content}
                               </p>

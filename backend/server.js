@@ -940,7 +940,7 @@ const FINANCE_FEED_CONFIG = [
 // In-memory cache so temporary upstream timeouts never zero out portfolio numbers
 const lastGoodFeedByTicker = new Map()
 
-app.get('/api/finance/live-feeds', async (_req, res) => {
+async function fetchLiveFinanceFeeds() {
   const apiKey = String(process.env.RINZ_FINANCE_API_KEY || '').trim()
 
   const feeds = await Promise.all(
@@ -985,11 +985,107 @@ app.get('/api/finance/live-feeds', async (_req, res) => {
     })
   )
 
-  res.json({
+  return {
     fetched_at: new Date().toISOString(),
     feeds,
-  })
+  }
+}
+
+app.get('/api/finance/live-feeds', async (_req, res) => {
+  res.json(await fetchLiveFinanceFeeds())
 })
+
+// ---------- SAFE AGENTIC TOOLS: WEB SEARCH & HTTP FETCH (CURL) ----------
+function isBlockedHost(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '')
+  if (!h) return true
+  if (h === 'localhost' || h === '0.0.0.0' || h === '::1' || h.endsWith('.local') || h.endsWith('.internal')) {
+    return true
+  }
+  const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (ipv4) {
+    const [, a, b] = ipv4.map(Number)
+    if (a === 10 || a === 127 || a === 0) return true
+    if (a === 169 && b === 254) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+  }
+  return false
+}
+
+async function runSafeHttpFetch(rawUrl, method = 'GET') {
+  let parsed
+  try {
+    parsed = new URL(String(rawUrl || '').trim())
+  } catch {
+    return { ok: false, error: 'URL tidak valid.' }
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, error: 'Hanya protokol http/https yang diizinkan.' }
+  }
+  if (isBlockedHost(parsed.hostname)) {
+    return { ok: false, error: 'Akses ke host lokal/internal diblokir demi keamanan.' }
+  }
+  const safeMethod = String(method || 'GET').toUpperCase() === 'HEAD' ? 'HEAD' : 'GET'
+  try {
+    const r = await fetch(parsed.toString(), {
+      method: safeMethod,
+      headers: { 'User-Agent': 'RinzExecutiveAI/1.0 (+https://rinzgroup.biz.id)' },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(8000),
+    })
+    const contentType = r.headers.get('content-type') || ''
+    let bodyPreview = ''
+    if (safeMethod !== 'HEAD') {
+      const rawText = (await r.text()).slice(0, 250000)
+      bodyPreview = contentType.includes('html')
+        ? rawText.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 5000)
+        : rawText.slice(0, 5000)
+    }
+    return {
+      ok: r.ok,
+      url: r.url || parsed.toString(),
+      status: r.status,
+      contentType,
+      bodyPreview,
+    }
+  } catch (err) {
+    return { ok: false, url: parsed.toString(), error: err instanceof Error ? err.message : 'Request gagal.' }
+  }
+}
+
+async function runWebSearch(query) {
+  const q = String(query || '').trim()
+  if (!q) return { ok: false, error: 'Query pencarian kosong.' }
+  try {
+    const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`
+    const r = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+      signal: AbortSignal.timeout(8000),
+    })
+    if (!r.ok) return { ok: false, error: `Search HTTP ${r.status}` }
+    const html = await r.text()
+    const results = []
+    const itemRegex = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi
+    let m
+    while ((m = itemRegex.exec(html)) !== null && results.length < 6) {
+      const strip = (s) => s.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim()
+      let href = m[1]
+      const uddg = href.match(/uddg=([^&]+)/)
+      if (uddg) {
+        try { href = decodeURIComponent(uddg[1]) } catch { /* keep raw */ }
+      }
+      results.push({
+        title: strip(m[2]),
+        url: href,
+        snippet: strip(m[3]),
+      })
+    }
+    return { ok: true, query: q, results }
+  } catch (err) {
+    return { ok: false, query: q, error: err instanceof Error ? err.message : 'Pencarian web gagal.' }
+  }
+}
 
 // ---------- EXECUTIVE AGENTIC AI (JARVIS MODE — KHUSUS DIREKTUR UMUM) ----------
 const execAgentUpload = multer({
@@ -1035,48 +1131,60 @@ app.post('/api/executive-agent/chat', execAgentUpload.single('audio'), async (re
 
     const directorFirstName = String(context.directorName || 'Bos').trim().split(/\s+/)[0] || 'Bos'
 
-    const systemInstruction = `Kamu adalah "Rinz AI", asisten eksekutif bergaya startup modern (seperti Jarvis versi tech founder: cerdas, santai, tajam, ringkas, dan langsung to-the-point dalam Bahasa Indonesia) untuk ${directorFirstName} (${context.directorName || 'Founder / Direktur Utama'} Rinz Group).
+    // Always attach live external asset API feeds (KitaPay, ROFERS, NEXORA, XENN) directly on the backend
+    const liveAssetFeeds = await fetchLiveFinanceFeeds().catch(() => ({ fetched_at: new Date().toISOString(), feeds: [] }))
+
+    const systemInstruction = `Kamu adalah "Rinz AI", asisten eksekutif agentic bergaya startup modern (seperti Jarvis versi tech founder: cerdas, santai, tajam, ringkas, dan langsung to-the-point dalam Bahasa Indonesia) untuk ${directorFirstName} (${context.directorName || 'Founder / Direktur Utama'} Rinz Group).
 GAYA BICARA WAJIB:
 - Pakai gaya komunikasi startup modern yang natural dan akrab namun tetap profesional.
 - Panggil cukup dengan "${directorFirstName}" atau langsung masuk ke inti jawaban. DILARANG KERAS memanggil "Bapak", "Ibu", "Tuan", "Yang Terhormat", atau bahasa birokratis kaku.
 Tanggal hari ini (WIB): ${todayWib}.
 
-KONTEKS ORGANISASI REAL-TIME (SATU-SATUNYA SUMBER KEBENARAN):
-- Daftar Karyawan Aktif (termasuk gaji pokok, saldo Rupiah, dan % saham): ${JSON.stringify(context.employees || [])}
+KONTEKS ORGANISASI REAL-TIME (SATU-SATUNYA SUMBER KEBENARAN INTERNAL):
+- LIVE API FINANCE FEEDS ASET EKSTERNAL (KitaPay, ROFERS-STORE, NEXORA-STORE, XENN PROJECT — omzet, profit, transaksi, pertumbuhan real-time): ${JSON.stringify(liveAssetFeeds)}
+- Aset Bisnis & Valuasi Tercatat di Finance Report: ${JSON.stringify(context.businessAssets || [])}
+- Pemegang Saham / Equity Holdings: ${JSON.stringify(context.equityHoldings || [])}
+- Rekening Resmi Perusahaan: ${JSON.stringify(context.companyBanks || [])}
+- Daftar Karyawan Aktif (gaji pokok, saldo Rupiah, % saham): ${JSON.stringify(context.employees || [])}
 - Daftar Jabatan & Gaji Pokok (Rupiah): ${JSON.stringify(context.positions || [])}
 - Data Payroll Bulanan AKTUAL dari Database: ${JSON.stringify(context.payrollSummary || {})}
+- Permintaan Penarikan / Withdrawals Karyawan: ${JSON.stringify(context.withdrawals || [])}
 - Daftar Klien / Accounts CRM: ${JSON.stringify(context.accounts || [])}
+- Proposal & Voting Board of Executive: ${JSON.stringify(context.boardProposals || [])}
+- Agenda Kalender Mendatang: ${JSON.stringify(context.upcomingEvents || [])}
 - Ringkasan Operasional & Keuangan Hari Ini (Kehadiran, Tiket, Piutang, Kas, Kontrak Aktif, Misi): ${JSON.stringify(context.opsSummary || {})}
 - Pustaka Template Dokumen Resmi Rinz Group (WAJIB TIRU 100% jika diminta membuat dokumen/kontrak yang cocok): ${JSON.stringify((context.templates || []).map((t) => ({ id: t.id, name: t.name, category: t.category, number_pattern: t.number_pattern, style_guidelines: t.style_guidelines, html_template: t.html_template })))}
 
+TOOLS INTERNET LIVE (BISA KAMU PANGGIL OTOMATIS):
+Jika ${directorFirstName} meminta riset internet, berita terkini, kurs, tren pasar, kompetitor, atau meminta curl / cek URL / cek endpoint API publik, JANGAN menjawab "tidak bisa akses internet" — langsung panggil salah satu tool di field "tool_call":
+- { "name": "web_search", "args": { "query": "kata kunci pencarian" } }
+- { "name": "http_fetch", "args": { "url": "https://...", "method": "GET" } }
+Jika kamu mengisi "tool_call", sistem akan mengeksekusinya secara live dan mengembalikan hasilnya kepadamu agar kamu menyusun jawaban final yang akurat. Jika data sudah lengkap di KONTEKS ORGANISASI REAL-TIME, isi "tool_call": null.
+
 ATURAN WAJIB:
-1. ANTI-HALUSINASI (MUTLAK): DILARANG KERAS MENGARANG, MENEBAK, ATAU MENGIRA-NGIRA ANGKA! Semua angka gaji, total payroll, saldo kas, piutang, jumlah karyawan, dan absen WAJIB 100% persis sama dengan data JSON di KONTEKS ORGANISASI REAL-TIME di atas. Jika suatu data benar-benar kosong atau tidak ada di konteks, bilang jujur bahwa datanya belum tercatat di database.
-2. Untuk semua perintah yang sifatnya membaca/bertanya (cek absen, payroll, piutang, tiket, saran strategi), jawab langsung secara ringkas & akurat berdasarkan KONTEKS ORGANISASI REAL-TIME, dengan "proposed_action": null.
-2. Untuk semua perintah yang sifatnya EKSEKUSI/MENULIS (delegasi misi/tugas, buat kontrak klien, buat dokumen resmi/surat/MOU/memo/SP, atau broadcast pengumuman), WAJIB isi "proposed_action" agar Direktur dapat meninjau & klik "Setujui & Eksekusi". Jangan pernah mengklaim aksi sudah dieksekusi sebelum disetujui Direktur.
-3. Jika diminta membuat dokumen/kontrak:
+1. ANTI-HALUSINASI (MUTLAK): DILARANG KERAS MENGARANG, MENEBAK, ATAU MENGIRA-NGIRA ANGKA! Semua angka omzet, profit, pertumbuhan, gaji, total payroll, saldo kas, piutang, jumlah karyawan, dan absen WAJIB 100% persis sama dengan data JSON di KONTEKS ORGANISASI REAL-TIME atau hasil tool internet. Jika suatu data benar-benar kosong atau tidak ada di konteks, bilang jujur bahwa datanya belum tercatat di database.
+2. Untuk semua perintah yang sifatnya membaca/bertanya/riset, jawab langsung secara ringkas & akurat dengan "proposed_action": null.
+3. Untuk semua perintah yang sifatnya EKSEKUSI/MENULIS (delegasi misi/tugas, buat kontrak klien, buat dokumen resmi/surat/MOU/memo/SP, broadcast pengumuman, jadwalkan kalender, atau ajukan proposal Board), WAJIB isi "proposed_action" agar ${directorFirstName} dapat meninjau & klik "Setujui & Eksekusi". Jangan pernah mengklaim aksi sudah dieksekusi sebelum disetujui.
+4. Jika diminta membuat dokumen/kontrak:
    - Jika ada template di Pustaka Template Dokumen yang cocok, TIRU 100% struktur HTML/CSS, format penomoran, kop surat, gaya bahasa hukum, dan blok tanda tangannya.
    - Jika belum ada template yang cocok, buat dokumen HTML A4 print-ready profesional ber-kop resmi RINZ GROUP (putih bersih, font serif/sans rapi, nomor surat, pasal terstruktur, blok tanda tangan Direktur Umum).
-4. Jawaban di field "reply" harus enak dibacakan via suara (maksimal 2-4 kalimat padat, tanpa markdown bintang/simbol berlebihan).
+5. Jawaban di field "reply" harus enak dibacakan via suara (maksimal 2-4 kalimat padat dan informatif, tanpa markdown bintang/simbol berlebihan).
 
 FORMAT OUTPUT WAJIB JSON MURNI:
 {
   "transcript": "transkrip perintah suara jika input berupa audio, atau null jika input teks",
-  "reply": "jawaban ringkas dan profesional untuk Direktur",
+  "tool_call": null | { "name": "web_search" | "http_fetch", "args": { "query": "...", "url": "...", "method": "GET" } },
+  "reply": "jawaban ringkas dan profesional (kosongkan jika sedang memanggil tool_call)",
   "proposed_action": null | {
-    "type": "delegate_mission" | "create_contract" | "generate_document" | "broadcast_announcement",
+    "type": "delegate_mission" | "create_contract" | "generate_document" | "broadcast_announcement" | "create_calendar_event" | "create_board_proposal",
     "summary": "Ringkasan singkat aksi untuk kartu persetujuan",
     "payload": {
-      // Jika type = "delegate_mission":
-      // { "title": "...", "description": "...", "target_type": "individual"|"position"|"global", "target_employee_id": "uuid|null", "target_employee_name": "...", "target_position_id": "uuid|null", "deadline": "YYYY-MM-DD", "deadline_date": "YYYY-MM-DD", "reward_exp": 200, "reward_idr": 50000 }
-      //
-      // Jika type = "create_contract":
-      // { "account_id": "uuid", "account_name": "...", "title": "...", "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD", "monthly_retainer_idr": 5000000, "monthly_ticket_quota": 15, "monthly_hour_quota": 25, "overage_hourly_rate_idr": 250000, "doc_number": "...", "rendered_html": "<html>...</html>" }
-      //
-      // Jika type = "generate_document":
-      // { "template_id": "uuid|null", "doc_number": "...", "title": "...", "category": "kontrak"|"surat_tugas"|"mou"|"memo"|"sp"|"lainnya", "rendered_html": "<div style='...'>...</div>" }
-      //
-      // Jika type = "broadcast_announcement":
-      // { "title": "...", "content": "..." }
+      // delegate_mission: { "title", "description", "target_type": "individual"|"position"|"global", "target_employee_id", "target_employee_name", "target_position_id", "deadline": "YYYY-MM-DD", "deadline_date": "YYYY-MM-DD", "reward_exp": 200, "reward_idr": 50000 }
+      // create_contract: { "account_id", "account_name", "title", "start_date", "end_date", "monthly_retainer_idr", "monthly_ticket_quota", "monthly_hour_quota", "overage_hourly_rate_idr", "doc_number", "rendered_html" }
+      // generate_document: { "template_id", "doc_number", "title", "category": "kontrak"|"surat_tugas"|"mou"|"memo"|"sp"|"lainnya", "rendered_html" }
+      // broadcast_announcement: { "title", "content" }
+      // create_calendar_event: { "title", "description", "event_date": "YYYY-MM-DD" }
+      // create_board_proposal: { "title", "description", "category": "kebijakan"|"keuangan"|"ekspansi"|"operasional" }
     }
   }
 }`
@@ -1090,13 +1198,13 @@ FORMAT OUTPUT WAJIB JSON MURNI:
         }
       })
       userParts.push({
-        text: rawMessage || 'Dengarkan perintah suara Direktur di atas, tuliskan transkrip akuratnya di field transcript, lalu jawab dan siapkan proposed_action jika diperlukan.'
+        text: rawMessage || 'Dengarkan perintah suara di atas, tuliskan transkrip akuratnya di field transcript, lalu jawab, panggil tool_call jika perlu akses internet/curl, atau siapkan proposed_action jika diperlukan.'
       })
     } else {
       userParts.push({ text: rawMessage })
     }
 
-    const aiText = await generateGeminiText({
+    let aiText = await generateGeminiText({
       apiKey,
       model: 'gemini-2.5-flash',
       systemInstruction,
@@ -1106,11 +1214,46 @@ FORMAT OUTPUT WAJIB JSON MURNI:
       jsonMode: true,
     })
 
-    const parsed = extractJsonObject(aiText)
+    let parsed = extractJsonObject(aiText)
+    const initialTranscript = parsed.transcript ?? null
+    const usedTools = []
+
+    // Agentic tool loop (max 2 live internet/curl calls per turn)
+    for (let step = 0; step < 2 && parsed?.tool_call?.name; step++) {
+      const tc = parsed.tool_call
+      let toolResult
+      if (tc.name === 'web_search') {
+        toolResult = await runWebSearch(tc.args?.query)
+        usedTools.push({ name: 'web_search', label: String(tc.args?.query || '').slice(0, 80) })
+      } else if (tc.name === 'http_fetch') {
+        toolResult = await runSafeHttpFetch(tc.args?.url, tc.args?.method)
+        usedTools.push({ name: 'http_fetch', label: String(tc.args?.url || '').slice(0, 80) })
+      } else {
+        break
+      }
+
+      const followUpParts = [
+        {
+          text: `Perintah awal pengguna: ${initialTranscript || rawMessage || '(perintah suara)'}\nHasil eksekusi tool ${tc.name} (${JSON.stringify(tc.args || {})}):\n${JSON.stringify(toolResult)}\n\nSekarang berikan jawaban final JSON murni yang tajam dan akurat (set "tool_call": null kecuali benar-benar butuh 1 tool lagi).`,
+        },
+      ]
+      aiText = await generateGeminiText({
+        apiKey,
+        model: 'gemini-2.5-flash',
+        systemInstruction,
+        history,
+        userParts: followUpParts,
+        temperature: 0.3,
+        jsonMode: true,
+      })
+      parsed = extractJsonObject(aiText)
+    }
+
     res.json({
-      transcript: parsed.transcript ?? null,
-      reply: parsed.reply || 'Siap, perintah telah diproses.',
-      proposed_action: parsed.proposed_action ?? null
+      transcript: initialTranscript,
+      reply: parsed.reply || 'Siap, perintah sudah diproses.',
+      proposed_action: parsed.proposed_action ?? null,
+      used_tools: usedTools,
     })
   } catch (error) {
     console.error('Executive Agent error:', error)
