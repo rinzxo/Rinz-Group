@@ -656,9 +656,16 @@ app.post('/api/leads', async (req, res) => {
 
 import { mockSite } from './data/mockSite.js'
 
+function createGeminiClient(apiKey) {
+  const key = String(apiKey || '').trim()
+  return key.startsWith('AQ.')
+    ? new GoogleGenAI({ vertexai: true, apiKey: key })
+    : new GoogleGenAI({ apiKey: key })
+}
+
 app.post('/api/assistant', async (req, res) => {
   try {
-    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+    const ai = createGeminiClient(process.env.GEMINI_API_KEY);
     const userMessage = req.body.message;
     const chatHistory = req.body.history || [];
     const userContext = req.body.context;
@@ -920,7 +927,7 @@ app.post('/api/executive-agent/chat', execAgentUpload.single('audio'), async (re
       return res.status(500).json({ error: 'GEMINI_API_KEY belum dikonfigurasi di server.' })
     }
 
-    const ai = new GoogleGenAI({ apiKey })
+    const ai = createGeminiClient(apiKey)
     const rawMessage = typeof req.body?.message === 'string' ? req.body.message.trim() : ''
     let context = {}
     if (typeof req.body?.context === 'string') {
@@ -1059,7 +1066,7 @@ app.post('/api/executive-agent/learn-template', execAgentUpload.single('file'), 
         : `${baseUrl}/api/media/file/${encodeURIComponent(key)}`
     }
 
-    const ai = new GoogleGenAI({ apiKey })
+    const ai = createGeminiClient(apiKey)
     const parts = []
     if (req.file) {
       parts.push({
