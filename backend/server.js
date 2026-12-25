@@ -656,16 +656,108 @@ app.post('/api/leads', async (req, res) => {
 
 import { mockSite } from './data/mockSite.js'
 
-function createGeminiClient(apiKey) {
+function mapMimeToInteractionType(mimeType) {
+  const m = String(mimeType || '').toLowerCase()
+  if (m.startsWith('audio/')) return 'audio'
+  if (m.startsWith('image/')) return 'image'
+  if (m.startsWith('video/')) return 'video'
+  return 'document'
+}
+
+function extractInteractionText(data) {
+  if (Array.isArray(data?.steps)) {
+    const texts = []
+    for (const step of data.steps) {
+      if (step?.type === 'model_output' && Array.isArray(step.content)) {
+        for (const item of step.content) {
+          if (item?.type === 'text' && typeof item.text === 'string') texts.push(item.text)
+        }
+      }
+    }
+    if (texts.length > 0) return texts.join('\n').trim()
+  }
+  if (Array.isArray(data?.outputs)) {
+    const texts = data.outputs
+      .filter((o) => o?.type === 'text' && typeof o.text === 'string')
+      .map((o) => o.text)
+    if (texts.length > 0) return texts.join('\n').trim()
+  }
+  return ''
+}
+
+async function generateGeminiText({
+  apiKey,
+  model = 'gemini-2.5-flash',
+  systemInstruction = '',
+  history = [],
+  userParts = [],
+  temperature = 0.35,
+  jsonMode = false,
+}) {
   const key = String(apiKey || '').trim()
-  return key.startsWith('AQ.')
-    ? new GoogleGenAI({ vertexai: true, apiKey: key })
-    : new GoogleGenAI({ apiKey: key })
+  if (!key) throw new Error('GEMINI_API_KEY belum dikonfigurasi di server.')
+
+  if (key.startsWith('AQ.')) {
+    const input = []
+    if (history.length > 0) {
+      const transcript = history
+        .slice(-8)
+        .map((h) => `${h.role === 'model' || h.role === 'assistant' ? 'Asisten' : 'Pengguna'}: ${h.content}`)
+        .join('\n')
+      input.push({ type: 'text', text: `Riwayat percakapan terakhir:\n${transcript}\n\nPesan terbaru:` })
+    }
+    for (const part of userParts) {
+      if (part?.text) {
+        input.push({ type: 'text', text: String(part.text) })
+      } else if (part?.inlineData?.data) {
+        input.push({
+          type: mapMimeToInteractionType(part.inlineData.mimeType),
+          data: part.inlineData.data,
+          mime_type: part.inlineData.mimeType || 'application/octet-stream',
+        })
+      }
+    }
+    const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': key,
+      },
+      body: JSON.stringify({
+        model,
+        system_instruction: systemInstruction || undefined,
+        input,
+      }),
+    })
+    const raw = await resp.text()
+    if (!resp.ok) {
+      throw new Error(`Gemini Interactions API (${resp.status}): ${raw.slice(0, 300)}`)
+    }
+    const data = JSON.parse(raw)
+    return extractInteractionText(data)
+  }
+
+  const ai = new GoogleGenAI({ apiKey: key })
+  const contents = history.slice(-8).map((h) => ({
+    role: h.role === 'assistant' || h.role === 'model' ? 'model' : 'user',
+    parts: [{ text: String(h.content) }],
+  }))
+  contents.push({ role: 'user', parts: userParts })
+
+  const response = await ai.models.generateContent({
+    model,
+    contents,
+    config: {
+      systemInstruction: systemInstruction || undefined,
+      temperature,
+      ...(jsonMode ? { responseMimeType: 'application/json' } : {}),
+    },
+  })
+  return response.text || ''
 }
 
 app.post('/api/assistant', async (req, res) => {
   try {
-    const ai = createGeminiClient(process.env.GEMINI_API_KEY);
     const userMessage = req.body.message;
     const chatHistory = req.body.history || [];
     const userContext = req.body.context;
@@ -783,23 +875,16 @@ Jika pengguna memintamu untuk menjadwalkan, mencatat agenda, atau membuat jadwal
 Aplikasi akan membaca blok \`\`\`action\`\`\` ini secara otomatis dan mengeksekusinya tanpa menampilkannya ke pengguna.
 PASTIKAN nama bloknya adalah \`\`\`action (huruf kecil).`;
 
-    const contents = chatHistory.map(msg => ({
-      role: msg.role === 'user' ? 'user' : 'model',
-      parts: [{ text: msg.content }]
-    }));
-    
-    contents.push({ role: 'user', parts: [{ text: userMessage }] });
-
-    const response = await ai.models.generateContent({
+    const replyText = await generateGeminiText({
+      apiKey: process.env.GEMINI_API_KEY,
       model: 'gemini-2.5-flash',
-      contents: contents,
-      config: {
-        systemInstruction: systemInstruction,
-        temperature: 0.7,
-      }
+      systemInstruction,
+      history: chatHistory,
+      userParts: [{ text: userMessage }],
+      temperature: 0.7,
     });
 
-    res.json({ reply: response.text });
+    res.json({ reply: replyText });
   } catch (error) {
     console.error('Gemini API Error:', error);
     sendError(res, error, 'Failed to get AI response.');
@@ -927,7 +1012,6 @@ app.post('/api/executive-agent/chat', execAgentUpload.single('audio'), async (re
       return res.status(500).json({ error: 'GEMINI_API_KEY belum dikonfigurasi di server.' })
     }
 
-    const ai = createGeminiClient(apiKey)
     const rawMessage = typeof req.body?.message === 'string' ? req.body.message.trim() : ''
     let context = {}
     if (typeof req.body?.context === 'string') {
@@ -989,16 +1073,6 @@ FORMAT OUTPUT WAJIB JSON MURNI:
   }
 }`
 
-    const contents = []
-    for (const h of history.slice(-8)) {
-      if (h?.role && h?.content) {
-        contents.push({
-          role: h.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: String(h.content) }]
-        })
-      }
-    }
-
     const userParts = []
     if (req.file) {
       userParts.push({
@@ -1013,19 +1087,18 @@ FORMAT OUTPUT WAJIB JSON MURNI:
     } else {
       userParts.push({ text: rawMessage })
     }
-    contents.push({ role: 'user', parts: userParts })
 
-    const response = await ai.models.generateContent({
+    const aiText = await generateGeminiText({
+      apiKey,
       model: 'gemini-2.5-flash',
-      contents,
-      config: {
-        systemInstruction,
-        temperature: 0.35,
-        responseMimeType: 'application/json'
-      }
+      systemInstruction,
+      history,
+      userParts,
+      temperature: 0.35,
+      jsonMode: true,
     })
 
-    const parsed = extractJsonObject(response.text)
+    const parsed = extractJsonObject(aiText)
     res.json({
       transcript: parsed.transcript ?? null,
       reply: parsed.reply || 'Siap, perintah telah diproses.',
@@ -1066,7 +1139,6 @@ app.post('/api/executive-agent/learn-template', execAgentUpload.single('file'), 
         : `${baseUrl}/api/media/file/${encodeURIComponent(key)}`
     }
 
-    const ai = createGeminiClient(apiKey)
     const parts = []
     if (req.file) {
       parts.push({
@@ -1091,16 +1163,15 @@ Kembalikan JSON MURNI dengan format:
 }`
     })
 
-    const response = await ai.models.generateContent({
+    const aiText = await generateGeminiText({
+      apiKey,
       model: 'gemini-2.5-flash',
-      contents: [{ role: 'user', parts }],
-      config: {
-        temperature: 0.2,
-        responseMimeType: 'application/json'
-      }
+      userParts: parts,
+      temperature: 0.2,
+      jsonMode: true,
     })
 
-    const parsed = extractJsonObject(response.text)
+    const parsed = extractJsonObject(aiText)
     res.json({
       sample_file_url: sampleFileUrl,
       name: customName || parsed.name || 'Template Dokumen Resmi',
