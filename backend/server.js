@@ -4,6 +4,7 @@ import express from 'express'
 import multer from 'multer'
 import webpush from 'web-push'
 import { GoogleGenAI } from '@google/genai'
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts'
 import { parseJagoPdfBuffer } from './services/jagoPdfParser.js'
 import { cloudinaryConfig, createCloudinarySignature, getCloudinaryPublicConfig, hasCloudinaryConfig } from './cloudinary.js'
 import { hasFirebaseConfig, messaging, missingFirebaseEnv } from './firebase.js'
@@ -1040,15 +1041,17 @@ GAYA BICARA WAJIB:
 - Panggil cukup dengan "${directorFirstName}" atau langsung masuk ke inti jawaban. DILARANG KERAS memanggil "Bapak", "Ibu", "Tuan", "Yang Terhormat", atau bahasa birokratis kaku.
 Tanggal hari ini (WIB): ${todayWib}.
 
-KONTEKS ORGANISASI REAL-TIME:
-- Daftar Karyawan Aktif: ${JSON.stringify(context.employees || [])}
-- Daftar Jabatan: ${JSON.stringify(context.positions || [])}
+KONTEKS ORGANISASI REAL-TIME (SATU-SATUNYA SUMBER KEBENARAN):
+- Daftar Karyawan Aktif (termasuk gaji pokok, saldo Rupiah, dan % saham): ${JSON.stringify(context.employees || [])}
+- Daftar Jabatan & Gaji Pokok (Rupiah): ${JSON.stringify(context.positions || [])}
+- Data Payroll Bulanan AKTUAL dari Database: ${JSON.stringify(context.payrollSummary || {})}
 - Daftar Klien / Accounts CRM: ${JSON.stringify(context.accounts || [])}
-- Ringkasan Operasional Hari Ini (Kehadiran, Tiket, Piutang): ${JSON.stringify(context.opsSummary || {})}
+- Ringkasan Operasional & Keuangan Hari Ini (Kehadiran, Tiket, Piutang, Kas, Kontrak Aktif, Misi): ${JSON.stringify(context.opsSummary || {})}
 - Pustaka Template Dokumen Resmi Rinz Group (WAJIB TIRU 100% jika diminta membuat dokumen/kontrak yang cocok): ${JSON.stringify((context.templates || []).map((t) => ({ id: t.id, name: t.name, category: t.category, number_pattern: t.number_pattern, style_guidelines: t.style_guidelines, html_template: t.html_template })))}
 
 ATURAN WAJIB:
-1. Untuk semua perintah yang sifatnya membaca/bertanya (cek absen, piutang, tiket, saran strategi), jawab langsung secara ringkas & akurat berdasarkan KONTEKS ORGANISASI REAL-TIME, dengan "proposed_action": null.
+1. ANTI-HALUSINASI (MUTLAK): DILARANG KERAS MENGARANG, MENEBAK, ATAU MENGIRA-NGIRA ANGKA! Semua angka gaji, total payroll, saldo kas, piutang, jumlah karyawan, dan absen WAJIB 100% persis sama dengan data JSON di KONTEKS ORGANISASI REAL-TIME di atas. Jika suatu data benar-benar kosong atau tidak ada di konteks, bilang jujur bahwa datanya belum tercatat di database.
+2. Untuk semua perintah yang sifatnya membaca/bertanya (cek absen, payroll, piutang, tiket, saran strategi), jawab langsung secara ringkas & akurat berdasarkan KONTEKS ORGANISASI REAL-TIME, dengan "proposed_action": null.
 2. Untuk semua perintah yang sifatnya EKSEKUSI/MENULIS (delegasi misi/tugas, buat kontrak klien, buat dokumen resmi/surat/MOU/memo/SP, atau broadcast pengumuman), WAJIB isi "proposed_action" agar Direktur dapat meninjau & klik "Setujui & Eksekusi". Jangan pernah mengklaim aksi sudah dieksekusi sebelum disetujui Direktur.
 3. Jika diminta membuat dokumen/kontrak:
    - Jika ada template di Pustaka Template Dokumen yang cocok, TIRU 100% struktur HTML/CSS, format penomoran, kop surat, gaya bahasa hukum, dan blok tanda tangannya.
@@ -1228,10 +1231,38 @@ function splitTtsChunks(text, maxLen = 175) {
 
 app.post('/api/executive-agent/tts', async (req, res) => {
   try {
-    const chunks = splitTtsChunks(req.body?.text)
-    if (chunks.length === 0) {
+    const cleaned = String(req.body?.text || '')
+      .replace(/[*_`#>-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 1200)
+    if (!cleaned) {
       return res.status(400).json({ error: 'Teks suara kosong.' })
     }
+
+    // Primary: Microsoft Edge Neural Indonesian Voice (id-ID-ArdiNeural, natural pace & intonation)
+    try {
+      const tts = new MsEdgeTTS()
+      await tts.setMetadata('id-ID-ArdiNeural', OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3)
+      const { audioStream } = tts.toStream(cleaned, { rate: '+6%' })
+      const chunks = []
+      await new Promise((resolve, reject) => {
+        audioStream.on('data', (d) => chunks.push(d))
+        audioStream.on('end', resolve)
+        audioStream.on('error', reject)
+      })
+      const audioBuf = Buffer.concat(chunks)
+      if (audioBuf.length > 0) {
+        res.setHeader('Content-Type', 'audio/mpeg')
+        res.setHeader('Cache-Control', 'no-store')
+        return res.send(audioBuf)
+      }
+    } catch (edgeErr) {
+      console.warn('Edge Neural TTS fallback to Google TTS:', edgeErr?.message || edgeErr)
+    }
+
+    // Fallback: Google Indonesian TTS
+    const chunks = splitTtsChunks(cleaned)
     const buffers = []
     for (const chunk of chunks) {
       const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=id&client=tw-ob&q=${encodeURIComponent(chunk)}`

@@ -17,6 +17,7 @@
     "express": "^5.1.0",
     "firebase": "^12.11.0",
     "firebase-admin": "^13.7.0",
+    "msedge-tts": "^2.1.1",
     "multer": "^2.5.0",
     "pdf-parse": "^2.4.5",
     "web-push": "^3.6.7"

@@ -164,11 +164,14 @@ export function ExecutiveAgentPage() {
   const [threads, setThreads] = useState<ChatThread[]>([])
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
 
-  // Live organization context
-  const [employees, setEmployees] = useState<Array<{ id: string; name: string; position: string; app_role: string }>>([])
-  const [positions, setPositions] = useState<Array<{ id: string; title: string; category: string }>>([])
+  // Live organization context (Single Source of Truth from Supabase)
+  const [employees, setEmployees] = useState<
+    Array<{ id: string; name: string; position: string; app_role: string; salary_idr: number; balance_idr: number; share_pct: number }>
+  >([])
+  const [positions, setPositions] = useState<Array<{ id: string; title: string; category: string; salary_idr: number }>>([])
   const [accounts, setAccounts] = useState<Array<{ id: string; name: string; code: string }>>([])
   const [opsSummary, setOpsSummary] = useState<Record<string, unknown>>({})
+  const [payrollSummary, setPayrollSummary] = useState<Record<string, unknown>>({})
   const [templates, setTemplates] = useState<DocTemplate[]>([])
   const [archiveDocs, setArchiveDocs] = useState<GeneratedDoc[]>([])
 
@@ -246,35 +249,119 @@ export function ExecutiveAgentPage() {
 
   const loadExecutiveData = async () => {
     const today = getWibParts().dateStr
-    const [empRes, posRes, accList, attList, openTicketsRes, unpaidInvRes, tplRes, docRes] =
-      await Promise.all([
-        supabase
-          .from('employee_profiles')
-          .select('id, name, app_role, job_positions(title)')
-          .eq('is_approved', true)
-          .neq('app_role', 'client')
-          .order('name'),
-        supabase.from('job_positions').select('id, title, category').order('title'),
-        fetchAccounts().catch(() => []),
-        fetchTeamAttendanceByDate(today).catch(() => []),
-        supabase.from('tickets').select('id, status').in('status', ['open', 'in_progress']),
-        supabase.from('invoices').select('total_idr, status').in('status', ['draft', 'sent', 'overdue']),
-        supabase.from('executive_doc_templates').select('*').order('created_at', { ascending: false }),
-        supabase.from('executive_generated_docs').select('*').order('created_at', { ascending: false }).limit(50),
-      ])
+    const currentPeriod = today.slice(0, 7) // YYYY-MM
+    const [
+      empRes,
+      posRes,
+      accList,
+      attList,
+      openTicketsRes,
+      unpaidInvRes,
+      payrollRunRes,
+      contractsRes,
+      missionsRes,
+      mutationsRes,
+      tplRes,
+      docRes,
+    ] = await Promise.all([
+      supabase
+        .from('employee_profiles')
+        .select('id, name, app_role, rvc_balance, share_pct, job_positions(title, salary_rvc)')
+        .eq('is_approved', true)
+        .neq('app_role', 'client')
+        .order('name'),
+      supabase.from('job_positions').select('id, title, category, salary_rvc').order('title'),
+      fetchAccounts().catch(() => []),
+      fetchTeamAttendanceByDate(today).catch(() => []),
+      supabase.from('tickets').select('id, status').in('status', ['open', 'in_progress']),
+      supabase.from('invoices').select('total_idr, status').in('status', ['draft', 'sent', 'overdue']),
+      supabase
+        .from('payroll_runs')
+        .select('id, period_month, status')
+        .order('period_month', { ascending: false })
+        .limit(3),
+      supabase
+        .from('contracts')
+        .select('contract_number, title, status, monthly_retainer_idr, accounts(name)')
+        .eq('status', 'active'),
+      supabase.from('job_briefs').select('id, title, deadline, reward_rvc').order('created_at', { ascending: false }).limit(15),
+      supabase.from('bank_mutations').select('type, amount_idr'),
+      supabase.from('executive_doc_templates').select('*').order('created_at', { ascending: false }),
+      supabase.from('executive_generated_docs').select('*').order('created_at', { ascending: false }).limit(50),
+    ])
 
-    const empMapped = (empRes.data || []).map((e: any) => ({
-      id: e.id,
-      name: e.name,
-      app_role: e.app_role || 'delivery_staff',
-      position: Array.isArray(e.job_positions) ? e.job_positions[0]?.title || '-' : e.job_positions?.title || '-',
-    }))
+    const empMapped = (empRes.data || []).map((e: any) => {
+      const jp = Array.isArray(e.job_positions) ? e.job_positions[0] : e.job_positions
+      return {
+        id: e.id,
+        name: e.name,
+        app_role: e.app_role || 'delivery_staff',
+        position: jp?.title || '-',
+        salary_idr: Number(jp?.salary_rvc || 0),
+        balance_idr: Number(e.rvc_balance || 0),
+        share_pct: Number(e.share_pct || 0),
+      }
+    })
     setEmployees(empMapped)
-    setPositions((posRes.data || []) as Array<{ id: string; title: string; category: string }>)
+    setPositions(
+      (posRes.data || []).map((p: any) => ({
+        id: p.id,
+        title: p.title,
+        category: p.category,
+        salary_idr: Number(p.salary_rvc || 0),
+      }))
+    )
     setAccounts(accList.map((a) => ({ id: a.id, name: a.name, code: a.code })))
+
+    // Fetch exact payroll items for current/latest payroll run
+    const runs = (payrollRunRes.data || []) as Array<{ id: string; period_month: string; status: string }>
+    const targetRun = runs.find((r) => r.period_month === currentPeriod) || runs[0] || null
+    const baseSalarySum = empMapped.reduce((sum, e) => sum + e.salary_idr, 0)
+
+    if (targetRun) {
+      const { data: pItems } = await supabase
+        .from('payroll_items')
+        .select('employee_id, position_title, base_salary_idr, incentive_idr, deduction_idr, net_pay_idr, status')
+        .eq('payroll_run_id', targetRun.id)
+      const empNameById = new Map(empMapped.map((e) => [e.id, e.name]))
+      const items = (pItems || []).map((it: any) => ({
+        name: empNameById.get(it.employee_id) || 'Karyawan',
+        position: it.position_title || '-',
+        base_salary_idr: Number(it.base_salary_idr || 0),
+        incentive_idr: Number(it.incentive_idr || 0),
+        deduction_idr: Number(it.deduction_idr || 0),
+        net_pay_idr: Number(it.net_pay_idr || 0),
+        status: it.status,
+      }))
+      const totalPayroll = items.reduce((s, i) => s + i.net_pay_idr, 0)
+      const paidPayroll = items.filter((i) => i.status === 'paid').reduce((s, i) => s + i.net_pay_idr, 0)
+      setPayrollSummary({
+        period_month: targetRun.period_month,
+        run_status: targetRun.status,
+        total_payroll_idr: totalPayroll,
+        paid_idr: paidPayroll,
+        unpaid_idr: totalPayroll - paidPayroll,
+        items,
+      })
+    } else {
+      setPayrollSummary({
+        period_month: currentPeriod,
+        run_status: 'belum_digenerate',
+        estimated_base_salary_total_idr: baseSalarySum,
+        items: [],
+      })
+    }
 
     const unpaidTotal = (unpaidInvRes.data || []).reduce((sum: number, i: any) => sum + Number(i.total_idr || 0), 0)
     const checkedInIds = new Set(attList.map((a) => a.employee_id))
+    let totalIn = 0
+    let totalOut = 0
+    for (const m of mutationsRes.data || []) {
+      const amt = Number((m as any).amount_idr || 0)
+      if ((m as any).type === 'IN') totalIn += amt
+      else if ((m as any).type === 'OUT') totalOut += amt
+    }
+
     setOpsSummary({
       date_wib: today,
       total_active_employees: empMapped.length,
@@ -284,6 +371,20 @@ export function ExecutiveAgentPage() {
       open_tickets_count: (openTicketsRes.data || []).length,
       unpaid_invoices_count: (unpaidInvRes.data || []).length,
       unpaid_invoices_total_idr: unpaidTotal,
+      treasury_in_idr: totalIn,
+      treasury_out_idr: totalOut,
+      treasury_net_idr: totalIn - totalOut,
+      active_contracts: (contractsRes.data || []).map((c: any) => ({
+        contract_number: c.contract_number,
+        title: c.title,
+        client: Array.isArray(c.accounts) ? c.accounts[0]?.name : c.accounts?.name,
+        monthly_retainer_idr: Number(c.monthly_retainer_idr || 0),
+      })),
+      recent_missions: (missionsRes.data || []).map((m: any) => ({
+        title: m.title,
+        deadline: m.deadline,
+        reward_idr: Number(m.reward_rvc || 0),
+      })),
     })
 
     if (!tplRes.error && tplRes.data) setTemplates(tplRes.data as DocTemplate[])
@@ -370,6 +471,7 @@ export function ExecutiveAgentPage() {
     positions,
     accounts,
     opsSummary,
+    payrollSummary,
     templates: templates.map((t) => ({
       id: t.id,
       name: t.name,
