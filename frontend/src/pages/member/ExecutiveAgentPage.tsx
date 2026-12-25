@@ -1,14 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, Navigate } from 'react-router-dom'
 import { Capacitor } from '@capacitor/core'
 import {
+  ArrowLeft,
+  ArrowUp,
   Check,
+  Database,
   FileArrowUp,
   FileText,
   FolderOpen,
+  List,
   LockKey,
   Microphone,
-  PaperPlaneTilt,
+  NotePencil,
+  Plus,
   Printer,
+  SidebarSimple,
   SpeakerHigh,
   SpeakerSlash,
   Sparkle,
@@ -24,7 +31,7 @@ import { fetchTeamAttendanceByDate, getWibParts } from '../../services/attendanc
 import { sendPushNotification } from '../../services/notify'
 import { CustomSelect } from '../../components/ui/CustomSelect'
 
-type ExecTab = 'jarvis' | 'templates' | 'archive'
+type ActiveView = 'chat' | 'templates' | 'archive'
 
 type ProposedAction = {
   type: 'delegate_mission' | 'create_contract' | 'generate_document' | 'broadcast_announcement'
@@ -40,6 +47,13 @@ type ChatTurn = {
   proposedAction?: ProposedAction | null
   actionStatus?: 'pending' | 'executed' | 'cancelled'
   actionResultNote?: string
+}
+
+type ChatThread = {
+  id: string
+  title: string
+  updatedAt: number
+  messages: ChatTurn[]
 }
 
 type DocTemplate = {
@@ -73,6 +87,25 @@ const DOC_CATEGORIES = [
   { value: 'lainnya', label: 'Dokumen Resmi Lainnya' },
 ]
 
+const QUICK_PROMPTS = [
+  {
+    label: 'Cek Operasional',
+    prompt: 'Laporan singkat absen hari ini, tiket aktif, dan total piutang.',
+  },
+  {
+    label: 'Delegasi Misi',
+    prompt: 'Delegasikan misi audit sistem ke tim dengan deadline 3 hari lagi.',
+  },
+  {
+    label: 'Buat Kontrak',
+    prompt: 'Buatkan draf kontrak layanan retainer bulanan untuk klien aktif.',
+  },
+  {
+    label: 'Buat Surat Resmi',
+    prompt: 'Buatkan draf Surat Tugas resmi sesuai standar Rinz Group.',
+  },
+]
+
 function resolveApiBase(): string {
   const isLocalHost =
     typeof window !== 'undefined' &&
@@ -81,6 +114,14 @@ function resolveApiBase(): string {
   const defaultApi = isLocalHost ? 'http://localhost:4000/api' : 'https://api.rinzgroup.biz.id/api'
   const raw = (import.meta.env.VITE_API_BASE_URL || defaultApi).replace(/\/$/, '')
   return raw.endsWith('/api') ? raw : `${raw}/api`
+}
+
+function getWibGreeting(): string {
+  const hour = Math.floor(getWibParts().minutesOfDay / 60)
+  if (hour >= 4 && hour < 11) return 'Selamat pagi'
+  if (hour >= 11 && hour < 15) return 'Selamat siang'
+  if (hour >= 15 && hour < 19) return 'Selamat sore'
+  return 'Selamat malam'
 }
 
 function openPrintWindow(title: string, htmlBody: string) {
@@ -106,12 +147,22 @@ function openPrintWindow(title: string, htmlBody: string) {
 }
 
 export function ExecutiveAgentPage() {
-  const { profile } = useMember()
+  const { isLoading: memberLoading, profile } = useMember()
   const { showAlert, showConfirm } = useUI()
 
   const [checkingAccess, setCheckingAccess] = useState(true)
   const [isDirector, setIsDirector] = useState(false)
-  const [tab, setTab] = useState<ExecTab>('jarvis')
+
+  // Gemini-style shell state
+  const [activeView, setActiveView] = useState<ActiveView>('chat')
+  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
+  const [showContextModal, setShowContextModal] = useState(false)
+
+  // Persistent chat threads in localStorage
+  const storageKey = profile?.id ? `rinz_exec_ai_threads_v1_${profile.id}` : ''
+  const [threads, setThreads] = useState<ChatThread[]>([])
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
 
   // Live organization context
   const [employees, setEmployees] = useState<Array<{ id: string; name: string; position: string; app_role: string }>>([])
@@ -121,15 +172,7 @@ export function ExecutiveAgentPage() {
   const [templates, setTemplates] = useState<DocTemplate[]>([])
   const [archiveDocs, setArchiveDocs] = useState<GeneratedDoc[]>([])
 
-  // Jarvis chat + voice state
-  const [messages, setMessages] = useState<ChatTurn[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      content:
-        'Halo Direktur. Saya siap menerima perintah suara maupun teks untuk cek operasional hari ini, mendelegasikan misi, menyusun kontrak klien, atau menerbitkan dokumen resmi sesuai standar Rinz Group. Setiap aksi tulis tetap menunggu persetujuan Anda.',
-    },
-  ])
+  // Composer & Voice state
   const [inputText, setInputText] = useState('')
   const [isSending, setIsSending] = useState(false)
   const [isExecutingId, setIsExecutingId] = useState<string | null>(null)
@@ -146,20 +189,58 @@ export function ExecutiveAgentPage() {
   const [tplFile, setTplFile] = useState<File | null>(null)
   const [isLearning, setIsLearning] = useState(false)
 
-  // Preview modal
+  // A4 Preview modal
   const [previewDoc, setPreviewDoc] = useState<{ title: string; docNumber?: string; html: string } | null>(null)
+
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === activeThreadId) || null,
+    [threads, activeThreadId]
+  )
+  const messages = activeThread?.messages || []
+  const firstName = useMemo(() => {
+    const raw = (profile?.name || 'Direktur').trim()
+    return raw.split(/\s+/)[0] || 'Direktur'
+  }, [profile?.name])
+
+  // Load persisted threads from localStorage
+  useEffect(() => {
+    if (!storageKey) return
+    try {
+      const saved = localStorage.getItem(storageKey)
+      if (saved) {
+        const parsed = JSON.parse(saved)
+        if (Array.isArray(parsed)) setThreads(parsed)
+      }
+    } catch {
+      // Ignore corrupt localStorage payload
+    }
+  }, [storageKey])
+
+  // Save threads to localStorage
+  useEffect(() => {
+    if (!storageKey) return
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(threads.slice(0, 30)))
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [storageKey, threads])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && previewDoc) setPreviewDoc(null)
+      if (e.key === 'Escape') {
+        if (previewDoc) setPreviewDoc(null)
+        else if (showContextModal) setShowContextModal(false)
+        else if (mobileDrawerOpen) setMobileDrawerOpen(false)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [previewDoc])
+  }, [previewDoc, showContextModal, mobileDrawerOpen])
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+  }, [messages.length, isSending])
 
   const loadExecutiveData = async () => {
     const today = getWibParts().dateStr
@@ -208,6 +289,7 @@ export function ExecutiveAgentPage() {
   }
 
   useEffect(() => {
+    if (!profile?.id) return
     let active = true
     ;(async () => {
       setCheckingAccess(true)
@@ -253,25 +335,67 @@ export function ExecutiveAgentPage() {
     })),
   })
 
+  const startNewChat = () => {
+    setActiveThreadId(null)
+    setActiveView('chat')
+    setMobileDrawerOpen(false)
+  }
+
+  const updateThreadMessages = (threadId: string, updater: (prev: ChatTurn[]) => ChatTurn[], titleFallback?: string) => {
+    setThreads((prev) => {
+      const exists = prev.some((t) => t.id === threadId)
+      if (!exists) {
+        const nextMsgs = updater([])
+        const title = (titleFallback || nextMsgs[0]?.content || 'Percakapan Baru').slice(0, 48)
+        return [{ id: threadId, title, updatedAt: Date.now(), messages: nextMsgs }, ...prev]
+      }
+      return prev
+        .map((t) => {
+          if (t.id !== threadId) return t
+          const nextMsgs = updater(t.messages)
+          const updatedTitle =
+            t.title === 'Perintah Suara...' && titleFallback ? titleFallback.slice(0, 48) : t.title
+          return { ...t, title: updatedTitle, updatedAt: Date.now(), messages: nextMsgs }
+        })
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+    })
+  }
+
+  const deleteThread = (threadId: string) => {
+    setThreads((prev) => prev.filter((t) => t.id !== threadId))
+    if (activeThreadId === threadId) setActiveThreadId(null)
+  }
+
   const sendToAgent = async (opts: { text?: string; audioBlob?: Blob; mimeType?: string }) => {
     const cleanText = (opts.text || '').trim()
     if (!cleanText && !opts.audioBlob) return
     setIsSending(true)
+    setActiveView('chat')
 
+    const threadId = activeThreadId || `t-${Date.now()}`
+    if (!activeThreadId) setActiveThreadId(threadId)
+
+    const priorMessages = threads.find((t) => t.id === threadId)?.messages || []
     const userMsgId = 'u-' + Date.now()
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: userMsgId,
-        role: 'user',
-        content: cleanText || 'Memproses perintah suara...',
-        viaVoice: Boolean(opts.audioBlob),
-      },
-    ])
+    const initialUserText = cleanText || 'Memproses perintah suara...'
+
+    updateThreadMessages(
+      threadId,
+      (prev) => [
+        ...prev,
+        {
+          id: userMsgId,
+          role: 'user',
+          content: initialUserText,
+          viaVoice: Boolean(opts.audioBlob),
+        },
+      ],
+      cleanText || 'Perintah Suara...'
+    )
     setInputText('')
 
     try {
-      const historyPayload = messages.slice(-8).map((m) => ({ role: m.role, content: m.content }))
+      const historyPayload = priorMessages.slice(-8).map((m) => ({ role: m.role, content: m.content }))
       const endpoint = `${resolveApiBase()}/executive-agent/chat`
       let res: Response
 
@@ -300,13 +424,15 @@ export function ExecutiveAgentPage() {
       }
 
       if (opts.audioBlob && data.transcript) {
-        setMessages((prev) =>
-          prev.map((m) => (m.id === userMsgId ? { ...m, content: data.transcript } : m))
+        updateThreadMessages(
+          threadId,
+          (prev) => prev.map((m) => (m.id === userMsgId ? { ...m, content: data.transcript } : m)),
+          data.transcript
         )
       }
 
       const replyText = String(data.reply || 'Siap, perintah telah diproses.')
-      setMessages((prev) => [
+      updateThreadMessages(threadId, (prev) => [
         ...prev,
         {
           id: 'a-' + Date.now(),
@@ -318,7 +444,7 @@ export function ExecutiveAgentPage() {
       ])
       speakText(replyText)
     } catch (err: any) {
-      setMessages((prev) => [
+      updateThreadMessages(threadId, (prev) => [
         ...prev,
         {
           id: 'err-' + Date.now(),
@@ -372,13 +498,15 @@ export function ExecutiveAgentPage() {
   }
 
   const executeApprovedAction = async (msgId: string, action: ProposedAction) => {
+    if (!activeThreadId) return
     setIsExecutingId(msgId)
     try {
       const p = action.payload || {}
       let resultNote = 'Aksi berhasil dieksekusi.'
 
       if (action.type === 'delegate_mission') {
-        const targetType = p.target_type || (p.target_employee_id ? 'individual' : p.target_position_id ? 'position' : 'global')
+        const targetType =
+          p.target_type || (p.target_employee_id ? 'individual' : p.target_position_id ? 'position' : 'global')
         const missionId = 'brief-' + Date.now()
         const { error } = await supabase.from('job_briefs').insert([
           {
@@ -402,7 +530,7 @@ export function ExecutiveAgentPage() {
         await sendPushNotification(
           notifyTargets,
           `Misi Baru: ${p.title || 'Delegasi Direktur'}`,
-          `Direktur Umum menugaskan misi baru. Cek detailnya di menu Work & Missions.`,
+          'Direktur Umum menugaskan misi baru. Cek detailnya di menu Work & Missions.',
           '/missions'
         )
         resultNote = `Misi "${p.title}" telah dibuat dan notifikasi terkirim.`
@@ -489,7 +617,7 @@ export function ExecutiveAgentPage() {
         resultNote = `Pengumuman "${p.title || 'Direktur'}" telah dipublikasikan & dikirim ke seluruh tim.`
       }
 
-      setMessages((prev) =>
+      updateThreadMessages(activeThreadId, (prev) =>
         prev.map((m) =>
           m.id === msgId ? { ...m, actionStatus: 'executed', actionResultNote: resultNote } : m
         )
@@ -503,7 +631,8 @@ export function ExecutiveAgentPage() {
   }
 
   const cancelProposedAction = (msgId: string) => {
-    setMessages((prev) =>
+    if (!activeThreadId) return
+    updateThreadMessages(activeThreadId, (prev) =>
       prev.map((m) =>
         m.id === msgId ? { ...m, actionStatus: 'cancelled', actionResultNote: 'Dibatalkan oleh Direktur.' } : m
       )
@@ -551,7 +680,10 @@ export function ExecutiveAgentPage() {
       setTplName('')
       setTplRawText('')
       setTplFile(null)
-      await showAlert(`Template "${inserted.name}" berhasil dipelajari dan disimpan ke Pustaka Dokumen.`, 'Template Tersimpan')
+      await showAlert(
+        `Template "${inserted.name}" berhasil dipelajari dan disimpan ke Pustaka Dokumen.`,
+        'Template Tersimpan'
+      )
     } catch (err: any) {
       await showAlert('Gagal mempelajari sample dokumen: ' + (err.message || 'Unknown error'), 'Error')
     } finally {
@@ -581,471 +713,749 @@ export function ExecutiveAgentPage() {
     setArchiveDocs((prev) => prev.filter((d) => d.id !== doc.id))
   }
 
-  if (checkingAccess) {
+  if (memberLoading || checkingAccess) {
     return (
-      <div className="flex min-h-[50vh] items-center justify-center">
-        <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#0B0B0D]/15 border-t-[#0B0B0D]" />
+      <div className="finance-workbench flex min-h-dvh items-center justify-center bg-[#F6F6F5] text-[#0B0B0D]">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#0B0B0D]/15 border-t-[#0B0B0D]" />
       </div>
     )
   }
+
+  if (!profile) return <Navigate to="/login" replace />
+  if (profile.appRole === 'client') return <Navigate to="/portal" replace />
 
   if (!isDirector) {
     return (
-      <div className="mx-auto max-w-lg rounded-2xl border border-[#0B0B0D]/12 bg-white p-8 text-center">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#F6F6F5] text-[#0B0B0D]">
-          <LockKey size={24} weight="bold" />
+      <div className="finance-workbench flex min-h-dvh items-center justify-center bg-[#F6F6F5] p-6 text-[#0B0B0D]">
+        <div className="w-full max-w-md rounded-2xl border border-[#0B0B0D]/12 bg-white p-8 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#F6F6F5] text-[#0B0B0D]">
+            <LockKey size={24} weight="bold" />
+          </div>
+          <h1 className="mt-4 text-lg font-bold text-[#0B0B0D]">Akses Eksklusif Direktur Umum</h1>
+          <p className="mt-2 text-xs leading-relaxed text-[#4B4B52]">
+            Mode Agentic Asisten Dirut terkunci khusus untuk Direktur Umum / Pemegang Saham Mayoritas (&gt; 51%) sesuai kebijakan Rinz Group.
+          </p>
+          <Link
+            to="/"
+            className="mt-5 inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold !text-white"
+          >
+            <ArrowLeft size={14} weight="bold" /> Kembali ke Dashboard
+          </Link>
         </div>
-        <h1 className="mt-4 text-lg font-bold text-[#0B0B0D]">Akses Eksklusif Direktur Umum</h1>
-        <p className="mt-2 text-xs leading-relaxed text-[#4B4B52]">
-          Modul Asisten AI Agentic Dirut terkunci khusus untuk Direktur Umum / Pemegang Saham Mayoritas (&gt; 51%) sesuai kebijakan tata kelola Rinz Group.
-        </p>
       </div>
     )
   }
 
-  return (
-    <div className="mx-auto max-w-[1400px] space-y-6">
-      <header className="flex flex-col justify-between gap-4 border-b border-[#0B0B0D]/10 pb-6 lg:flex-row lg:items-end">
-        <div>
-          <p className="text-xs font-semibold text-[#4B4B52]">Executive Command Center</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#0B0B0D] sm:text-3xl">
-            Asisten AI Dirut (Jarvis Mode)
-          </h1>
-          <p className="mt-1 text-xs text-[#4B4B52]">
-            Perintah suara atau teks untuk delegasi tugas, kontrak klien, dan dokumen resmi berstandar Rinz Group dengan persetujuan 1 klik.
-          </p>
-        </div>
+  const renderPromptBar = (centered: boolean) => (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        void sendToAgent({ text: inputText })
+      }}
+      className={`w-full rounded-[28px] border border-[#0B0B0D]/12 bg-white px-3 py-2 shadow-sm transition-shadow focus-within:border-[#0B0B0D]/30 focus-within:shadow-md ${
+        centered ? 'max-w-2xl' : 'mx-auto max-w-3xl'
+      }`}
+    >
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setActiveView('templates')}
+          title="Ajarkan Sample Dokumen"
+          aria-label="Ajarkan Sample Dokumen"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#4B4B52] transition-colors hover:bg-[#F6F6F5] hover:text-[#0B0B0D]"
+        >
+          <Plus size={19} weight="bold" />
+        </button>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              if (ttsEnabled && 'speechSynthesis' in window) window.speechSynthesis.cancel()
-              setTtsEnabled((v) => !v)
-            }}
-            className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-3.5 text-xs font-semibold transition-colors ${
-              ttsEnabled
-                ? 'border-[#0B0B0D] bg-[#0B0B0D] text-white'
-                : 'border-[#0B0B0D]/15 bg-white text-[#4B4B52] hover:text-[#0B0B0D]'
-            }`}
-          >
-            {ttsEnabled ? <SpeakerHigh size={16} weight="bold" /> : <SpeakerSlash size={16} weight="bold" />}
-            <span>{ttsEnabled ? 'Suara Jarvis: Aktif' : 'Suara Jarvis: Bisu'}</span>
-          </button>
-        </div>
-      </header>
+        <input
+          type="text"
+          value={inputText}
+          onChange={(e) => setInputText(e.target.value)}
+          disabled={isSending || isRecording}
+          placeholder={
+            isRecording
+              ? 'Mendengarkan perintah suara... klik tombol merah untuk kirim.'
+              : 'Minta Asisten Dirut...'
+          }
+          className="h-10 min-w-0 flex-1 bg-transparent px-1 text-sm text-[#0B0B0D] placeholder:text-[#4B4B52]/75 focus:outline-none"
+        />
 
-      {/* Navigation Tabs */}
-      <div role="tablist" aria-label="Tab Asisten Dirut" className="inline-flex flex-wrap rounded-lg border border-[#0B0B0D]/12 bg-white p-1">
-        {[
-          { id: 'jarvis' as ExecTab, label: 'Asisten Jarvis', Icon: Sparkle },
-          { id: 'templates' as ExecTab, label: `Pustaka Sample (${templates.length})`, Icon: FileArrowUp },
-          { id: 'archive' as ExecTab, label: `Arsip Dokumen (${archiveDocs.length})`, Icon: FolderOpen },
-        ].map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.id}
-            onClick={() => setTab(item.id)}
-            className={`inline-flex min-h-[38px] items-center gap-2 rounded-md px-3.5 text-xs font-semibold transition-colors ${
-              tab === item.id
-                ? 'bg-[#0B0B0D] text-white'
-                : 'text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-[#0B0B0D]'
-            }`}
-          >
-            <item.Icon size={15} weight={tab === item.id ? 'fill' : 'regular'} />
-            <span>{item.label}</span>
-          </button>
-        ))}
+        <button
+          type="button"
+          disabled={isSending}
+          onClick={() => void toggleRecording()}
+          aria-label={isRecording ? 'Hentikan rekaman suara' : 'Rekam perintah suara'}
+          title={isRecording ? 'Klik untuk kirim suara' : 'Bicara langsung (Jarvis Mode)'}
+          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors ${
+            isRecording
+              ? 'animate-pulse bg-red-600 text-white'
+              : 'text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-[#0B0B0D]'
+          } disabled:opacity-40`}
+        >
+          {isRecording ? <StopCircle size={20} weight="fill" /> : <Microphone size={19} weight="regular" />}
+        </button>
+
+        <button
+          type="submit"
+          disabled={isSending || isRecording || !inputText.trim()}
+          aria-label="Kirim perintah"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0B0B0D] text-white transition-opacity hover:opacity-90 disabled:opacity-25"
+        >
+          <ArrowUp size={18} weight="bold" />
+        </button>
+      </div>
+    </form>
+  )
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col bg-white text-[#0B0B0D]">
+      {/* Sidebar Header */}
+      <div className="flex h-14 shrink-0 items-center justify-between px-4">
+        <button
+          type="button"
+          onClick={startNewChat}
+          className="flex items-center gap-2.5 text-left"
+        >
+          <img
+            src="/assets/logo/RINZ.png"
+            alt="Rinz Group"
+            width={26}
+            height={26}
+            className="h-6 w-6 object-contain"
+          />
+          <span className="text-sm font-bold tracking-tight text-[#0B0B0D]">Rinz AI</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setSidebarOpen(false)
+            setMobileDrawerOpen(false)
+          }}
+          aria-label="Tutup sidebar"
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-[#0B0B0D]"
+        >
+          <SidebarSimple size={18} weight="regular" />
+        </button>
       </div>
 
-      {/* TAB 1: JARVIS VOICE & TEXT AGENT */}
-      {tab === 'jarvis' && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="flex flex-col rounded-2xl border border-[#0B0B0D]/10 bg-white lg:col-span-8">
-            <div className="max-h-[540px] flex-1 space-y-4 overflow-y-auto p-5">
-              {messages.map((msg) => (
+      {/* Primary Action: New Chat */}
+      <div className="px-3 pt-1">
+        <button
+          type="button"
+          onClick={startNewChat}
+          className={`flex min-h-[40px] w-full items-center gap-2.5 rounded-xl px-3 text-xs font-semibold transition-colors ${
+            activeView === 'chat' && !activeThreadId
+              ? 'bg-[#0B0B0D] text-white'
+              : 'bg-[#F6F6F5] text-[#0B0B0D] hover:bg-[#0B0B0D]/10'
+          }`}
+        >
+          <NotePencil size={17} weight="regular" />
+          <span>Percakapan baru</span>
+        </button>
+      </div>
+
+      {/* AI Context Navigation */}
+      <nav aria-label="Menu Konteks AI" className="mt-3 space-y-0.5 px-3">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveView('templates')
+            setMobileDrawerOpen(false)
+          }}
+          className={`flex min-h-[38px] w-full items-center justify-between rounded-xl px-3 text-xs font-medium transition-colors ${
+            activeView === 'templates'
+              ? 'bg-[#0B0B0D] text-white'
+              : 'text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-[#0B0B0D]'
+          }`}
+        >
+          <span className="flex items-center gap-2.5">
+            <FileArrowUp size={16} weight={activeView === 'templates' ? 'fill' : 'regular'} />
+            Pustaka Sample
+          </span>
+          <span className="text-[11px] opacity-70">{templates.length}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveView('archive')
+            setMobileDrawerOpen(false)
+          }}
+          className={`flex min-h-[38px] w-full items-center justify-between rounded-xl px-3 text-xs font-medium transition-colors ${
+            activeView === 'archive'
+              ? 'bg-[#0B0B0D] text-white'
+              : 'text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-[#0B0B0D]'
+          }`}
+        >
+          <span className="flex items-center gap-2.5">
+            <FolderOpen size={16} weight={activeView === 'archive' ? 'fill' : 'regular'} />
+            Arsip Dokumen
+          </span>
+          <span className="text-[11px] opacity-70">{archiveDocs.length}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setShowContextModal(true)
+            setMobileDrawerOpen(false)
+          }}
+          className="flex min-h-[38px] w-full items-center justify-between rounded-xl px-3 text-xs font-medium text-[#4B4B52] transition-colors hover:bg-[#F6F6F5] hover:text-[#0B0B0D]"
+        >
+          <span className="flex items-center gap-2.5">
+            <Database size={16} weight="regular" />
+            Konteks Live
+          </span>
+          <span className="text-[11px] opacity-70">{employees.length} tim</span>
+        </button>
+      </nav>
+
+      {/* Thread History ("Semua") */}
+      <div className="mt-5 flex min-h-0 flex-1 flex-col border-t border-[#0B0B0D]/8 pt-4">
+        <p className="px-5 text-[11px] font-semibold text-[#4B4B52]">Semua</p>
+        <div className="mt-2 flex-1 space-y-0.5 overflow-y-auto px-3 pb-3">
+          {threads.length === 0 ? (
+            <p className="px-2 py-2 text-[11px] text-[#4B4B52]/70">Belum ada riwayat percakapan.</p>
+          ) : (
+            threads.map((t) => {
+              const isSelected = activeView === 'chat' && activeThreadId === t.id
+              return (
                 <div
-                  key={msg.id}
-                  className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
+                  key={t.id}
+                  className={`group flex items-center justify-between gap-1 rounded-xl px-2.5 py-2 text-xs transition-colors ${
+                    isSelected
+                      ? 'bg-[#0B0B0D]/8 font-semibold text-[#0B0B0D]'
+                      : 'text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-[#0B0B0D]'
+                  }`}
                 >
-                  <div
-                    className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
-                      msg.role === 'user'
-                        ? 'bg-[#0B0B0D] text-white'
-                        : 'border border-[#0B0B0D]/10 bg-[#F6F6F5] text-[#0B0B0D]'
-                    }`}
-                  >
-                    {msg.viaVoice && (
-                      <span className="mb-1 inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider opacity-70">
-                        <Microphone size={12} weight="fill" /> Perintah Suara
-                      </span>
-                    )}
-                    <p className="whitespace-pre-wrap">{msg.content}</p>
-                  </div>
-
-                  {/* MANDATORY APPROVAL CARD */}
-                  {msg.proposedAction && (
-                    <div className="mt-2.5 w-full max-w-[92%] rounded-xl border border-[#0B0B0D]/20 bg-white p-4 shadow-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#0B0B0D]/10 pb-2.5">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#0B0B0D]">
-                          <Sparkle size={14} weight="fill" />
-                          Usulan Aksi: {msg.proposedAction.type.replace(/_/g, ' ')}
-                        </span>
-                        <span
-                          className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                            msg.actionStatus === 'executed'
-                              ? 'bg-[#0B0B0D] text-white'
-                              : msg.actionStatus === 'cancelled'
-                              ? 'bg-[#F6F6F5] text-[#4B4B52]'
-                              : 'border border-[#0B0B0D]/20 bg-[#F6F6F5] text-[#0B0B0D]'
-                          }`}
-                        >
-                          {msg.actionStatus === 'executed'
-                            ? 'Dieksekusi'
-                            : msg.actionStatus === 'cancelled'
-                            ? 'Dibatalkan'
-                            : 'Menunggu Persetujuan'}
-                        </span>
-                      </div>
-
-                      <p className="mt-2.5 text-xs font-medium text-[#0B0B0D]">{msg.proposedAction.summary}</p>
-
-                      <div className="mt-2.5 grid grid-cols-1 gap-1.5 rounded-lg bg-[#F6F6F5] p-3 text-xs text-[#4B4B52] sm:grid-cols-2">
-                        {Object.entries(msg.proposedAction.payload || {})
-                          .filter(([k, v]) => k !== 'rendered_html' && v !== null && v !== '')
-                          .slice(0, 8)
-                          .map(([k, v]) => (
-                            <div key={k} className="truncate">
-                              <span className="font-semibold text-[#0B0B0D]">{k.replace(/_/g, ' ')}:</span>{' '}
-                              {String(v)}
-                            </div>
-                          ))}
-                      </div>
-
-                      {msg.proposedAction.payload?.rendered_html && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPreviewDoc({
-                              title: msg.proposedAction?.payload?.title || 'Pratinjau Dokumen',
-                              docNumber: msg.proposedAction?.payload?.doc_number,
-                              html: msg.proposedAction?.payload?.rendered_html,
-                            })
-                          }
-                          className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-[#0B0B0D] underline underline-offset-4 hover:opacity-75"
-                        >
-                          <FileText size={14} /> Pratinjau Dokumen A4
-                        </button>
-                      )}
-
-                      {msg.actionStatus === 'pending' && (
-                        <div className="mt-3.5 flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            disabled={isExecutingId === msg.id}
-                            onClick={() => void executeApprovedAction(msg.id, msg.proposedAction!)}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-                          >
-                            <Check size={14} weight="bold" />
-                            <span>{isExecutingId === msg.id ? 'Menjalankan...' : 'Setujui & Eksekusi'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isExecutingId === msg.id}
-                            onClick={() => cancelProposedAction(msg.id)}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#0B0B0D]/15 bg-white px-4 text-xs font-semibold text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-[#0B0B0D]"
-                          >
-                            <X size={14} weight="bold" />
-                            <span>Batal</span>
-                          </button>
-                        </div>
-                      )}
-
-                      {msg.actionResultNote && (
-                        <p className="mt-2.5 text-xs font-semibold text-[#0B0B0D]">{msg.actionResultNote}</p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
-              <div ref={chatEndRef} />
-            </div>
-
-            {/* Quick Prompts + Voice & Text Composer */}
-            <div className="border-t border-[#0B0B0D]/10 p-4">
-              <div className="mb-3 flex flex-wrap gap-1.5">
-                {[
-                  'Laporan singkat absen hari ini, tiket aktif, dan total piutang.',
-                  'Delegasikan misi audit sistem ke tim dengan deadline 3 hari lagi.',
-                  'Buatkan draf Surat Tugas resmi sesuai standar Rinz Group.',
-                ].map((prompt) => (
                   <button
-                    key={prompt}
                     type="button"
-                    disabled={isSending || isRecording}
-                    onClick={() => void sendToAgent({ text: prompt })}
-                    className="rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] px-2.5 py-1.5 text-[11px] font-medium text-[#4B4B52] transition-colors hover:border-[#0B0B0D]/30 hover:text-[#0B0B0D] disabled:opacity-50"
+                    onClick={() => {
+                      setActiveThreadId(t.id)
+                      setActiveView('chat')
+                      setMobileDrawerOpen(false)
+                    }}
+                    className="min-w-0 flex-1 truncate text-left"
                   >
-                    {prompt}
+                    {t.title}
                   </button>
-                ))}
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => deleteThread(t.id)}
+                    aria-label={`Hapus percakapan ${t.title}`}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#4B4B52] opacity-0 transition-opacity hover:bg-white hover:text-red-600 group-hover:opacity-100"
+                  >
+                    <Trash size={13} />
+                  </button>
+                </div>
+              )
+            })
+          )}
+        </div>
+      </div>
 
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  void sendToAgent({ text: inputText })
-                }}
-                className="flex items-center gap-2"
+      {/* Sidebar Footer: Director Profile + Back to Dashboard */}
+      <div className="shrink-0 space-y-2 border-t border-[#0B0B0D]/8 p-3">
+        <div className="flex items-center gap-2.5 px-2 py-1">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#0B0B0D] text-xs font-bold text-white">
+            {profile.avatarUrl ? (
+              <img src={profile.avatarUrl} alt={profile.name} className="h-full w-full object-cover" />
+            ) : (
+              profile.name.charAt(0).toUpperCase()
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-semibold text-[#0B0B0D]">{profile.name}</p>
+            <p className="truncate text-[10px] text-[#4B4B52]">Direktur Umum</p>
+          </div>
+        </div>
+        <Link
+          to="/"
+          className="flex min-h-[38px] w-full items-center justify-center gap-2 rounded-xl border border-[#0B0B0D]/14 bg-[#F6F6F5] px-3 text-xs font-semibold text-[#0B0B0D] transition-colors hover:bg-[#0B0B0D] hover:!text-white"
+        >
+          <ArrowLeft size={14} weight="bold" />
+          <span>Kembali ke Dashboard</span>
+        </Link>
+      </div>
+    </div>
+  )
+
+  return (
+    <div className="finance-workbench flex h-dvh w-full overflow-hidden bg-[#F6F6F5] text-[#0B0B0D]">
+      {/* DESKTOP LEFT SIDEBAR */}
+      {sidebarOpen && (
+        <aside className="hidden w-[264px] shrink-0 border-r border-[#0B0B0D]/10 md:block">
+          {sidebarContent}
+        </aside>
+      )}
+
+      {/* MOBILE SLIDE-OVER SIDEBAR */}
+      {mobileDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex bg-black/40 md:hidden"
+          onClick={() => setMobileDrawerOpen(false)}
+        >
+          <div
+            className="h-full w-[280px] max-w-[85vw] shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {sidebarContent}
+          </div>
+        </div>
+      )}
+
+      {/* MAIN STAGE */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Minimalist Gemini-style Topbar */}
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 px-4 sm:px-6">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMobileDrawerOpen(true)}
+              aria-label="Buka menu AI"
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-[#0B0B0D] hover:bg-white md:hidden"
+            >
+              <List size={20} weight="bold" />
+            </button>
+            {!sidebarOpen && (
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                aria-label="Buka sidebar AI"
+                className="hidden h-9 w-9 items-center justify-center rounded-lg text-[#0B0B0D] hover:bg-white md:flex"
               >
-                <button
-                  type="button"
-                  disabled={isSending}
-                  onClick={() => void toggleRecording()}
-                  aria-label={isRecording ? 'Hentikan rekaman suara' : 'Rekam perintah suara'}
-                  title={isRecording ? 'Klik untuk kirim suara' : 'Klik untuk bicara (Jarvis Mode)'}
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-colors ${
-                    isRecording
-                      ? 'animate-pulse bg-red-600 text-white'
-                      : 'bg-[#0B0B0D] text-white hover:opacity-90'
-                  } disabled:opacity-50`}
-                >
-                  {isRecording ? <StopCircle size={22} weight="fill" /> : <Microphone size={20} weight="fill" />}
-                </button>
+                <SidebarSimple size={19} weight="regular" />
+              </button>
+            )}
+            <span className="text-sm font-bold tracking-tight text-[#0B0B0D]">
+              {activeView === 'templates'
+                ? 'Pustaka Sample Dokumen'
+                : activeView === 'archive'
+                ? 'Arsip Dokumen Resmi'
+                : 'Rinz Executive AI'}
+            </span>
+          </div>
 
-                <input
-                  type="text"
-                  value={inputText}
-                  onChange={(e) => setInputText(e.target.value)}
-                  disabled={isSending || isRecording}
-                  placeholder={
-                    isRecording
-                      ? 'Mendengarkan suara Anda... klik tombol merah untuk kirim.'
-                      : 'Tulis perintah atau tekan ikon mikrofon untuk mode suara...'
-                  }
-                  className="h-11 min-w-0 flex-1 rounded-xl border border-[#0B0B0D]/15 bg-[#F6F6F5] px-3.5 text-sm text-[#0B0B0D] placeholder:text-[#4B4B52]/70 focus:border-[#0B0B0D] focus:bg-white focus:outline-none"
-                />
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (ttsEnabled && 'speechSynthesis' in window) window.speechSynthesis.cancel()
+                setTtsEnabled((v) => !v)
+              }}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors ${
+                ttsEnabled
+                  ? 'border-[#0B0B0D] bg-[#0B0B0D] text-white'
+                  : 'border-[#0B0B0D]/14 bg-white text-[#4B4B52] hover:text-[#0B0B0D]'
+              }`}
+            >
+              {ttsEnabled ? <SpeakerHigh size={14} weight="bold" /> : <SpeakerSlash size={14} weight="bold" />}
+              <span className="hidden sm:inline">{ttsEnabled ? 'Suara Aktif' : 'Bisu'}</span>
+            </button>
+
+            <Link
+              to="/"
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-[#0B0B0D]/14 bg-white px-3 text-xs font-semibold text-[#0B0B0D] hover:bg-[#0B0B0D] hover:!text-white md:hidden"
+            >
+              <ArrowLeft size={13} weight="bold" />
+              <span>Dashboard</span>
+            </Link>
+          </div>
+        </header>
+
+        {/* VIEW 1: CHAT (GEMINI EMPTY STATE OR ACTIVE STREAM) */}
+        {activeView === 'chat' && (
+          <>
+            {messages.length === 0 ? (
+              <div className="flex flex-1 flex-col items-center justify-center px-4 pb-16">
+                <div className="w-full max-w-2xl text-center">
+                  <div className="mx-auto mb-3 inline-flex items-center gap-1.5 rounded-full border border-[#0B0B0D]/10 bg-white px-3 py-1 text-[11px] font-semibold text-[#4B4B52]">
+                    <Sparkle size={13} weight="fill" className="text-[#0B0B0D]" />
+                    <span>Jarvis Mode · Persetujuan Wajib 1 Klik</span>
+                  </div>
+                  <h1 className="text-3xl font-bold tracking-tight text-[#0B0B0D] sm:text-4xl">
+                    {getWibGreeting()}, {firstName}!
+                  </h1>
+                </div>
+
+                <div className="mt-7 w-full flex justify-center">{renderPromptBar(true)}</div>
+
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  {QUICK_PROMPTS.map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      disabled={isSending || isRecording}
+                      onClick={() => void sendToAgent({ text: item.prompt })}
+                      className="rounded-full border border-[#0B0B0D]/12 bg-white px-4 py-2 text-xs font-medium text-[#4B4B52] transition-colors hover:border-[#0B0B0D]/30 hover:text-[#0B0B0D] disabled:opacity-40"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+                  <div className="mx-auto max-w-3xl space-y-6 pb-6">
+                    {messages.map((msg) => (
+                      <div
+                        key={msg.id}
+                        className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
+                      >
+                        {msg.role === 'user' ? (
+                          <div className="max-w-[85%] rounded-2xl bg-[#0B0B0D] px-4 py-3 text-sm leading-relaxed text-white break-words [overflow-wrap:anywhere]">
+                            {msg.viaVoice && (
+                              <span className="mb-1 inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider opacity-70">
+                                <Microphone size={12} weight="fill" /> Perintah Suara
+                              </span>
+                            )}
+                            <p className="whitespace-pre-wrap">{msg.content}</p>
+                          </div>
+                        ) : (
+                          <div className="flex w-full items-start gap-3">
+                            <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#0B0B0D]/12 bg-white text-[#0B0B0D]">
+                              <Sparkle size={14} weight="fill" />
+                            </div>
+                            <div className="min-w-0 flex-1 space-y-3">
+                              <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#0B0B0D] break-words [overflow-wrap:anywhere]">
+                                {msg.content}
+                              </p>
+
+                              {/* MANDATORY APPROVAL CARD */}
+                              {msg.proposedAction && (
+                                <div className="w-full rounded-2xl border border-[#0B0B0D]/15 bg-white p-4 shadow-xs">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#0B0B0D]/10 pb-2.5">
+                                    <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#0B0B0D]">
+                                      <Sparkle size={14} weight="fill" />
+                                      Usulan Aksi: {msg.proposedAction.type.replace(/_/g, ' ')}
+                                    </span>
+                                    <span
+                                      className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                        msg.actionStatus === 'executed'
+                                          ? 'bg-[#0B0B0D] text-white'
+                                          : msg.actionStatus === 'cancelled'
+                                          ? 'bg-[#F6F6F5] text-[#4B4B52]'
+                                          : 'border border-[#0B0B0D]/20 bg-[#F6F6F5] text-[#0B0B0D]'
+                                      }`}
+                                    >
+                                      {msg.actionStatus === 'executed'
+                                        ? 'Dieksekusi'
+                                        : msg.actionStatus === 'cancelled'
+                                        ? 'Dibatalkan'
+                                        : 'Menunggu Persetujuan'}
+                                    </span>
+                                  </div>
+
+                                  <p className="mt-2.5 text-xs font-medium text-[#0B0B0D]">
+                                    {msg.proposedAction.summary}
+                                  </p>
+
+                                  <div className="mt-2.5 grid grid-cols-1 gap-1.5 rounded-xl bg-[#F6F6F5] p-3 text-xs text-[#4B4B52] sm:grid-cols-2">
+                                    {Object.entries(msg.proposedAction.payload || {})
+                                      .filter(([k, v]) => k !== 'rendered_html' && v !== null && v !== '')
+                                      .slice(0, 8)
+                                      .map(([k, v]) => (
+                                        <div key={k} className="truncate">
+                                          <span className="font-semibold text-[#0B0B0D]">
+                                            {k.replace(/_/g, ' ')}:
+                                          </span>{' '}
+                                          {String(v)}
+                                        </div>
+                                      ))}
+                                  </div>
+
+                                  {msg.proposedAction.payload?.rendered_html && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPreviewDoc({
+                                          title: msg.proposedAction?.payload?.title || 'Pratinjau Dokumen',
+                                          docNumber: msg.proposedAction?.payload?.doc_number,
+                                          html: msg.proposedAction?.payload?.rendered_html,
+                                        })
+                                      }
+                                      className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-[#0B0B0D] underline underline-offset-4 hover:opacity-75"
+                                    >
+                                      <FileText size={14} /> Pratinjau Dokumen A4
+                                    </button>
+                                  )}
+
+                                  {msg.actionStatus === 'pending' && (
+                                    <div className="mt-3.5 flex flex-wrap gap-2">
+                                      <button
+                                        type="button"
+                                        disabled={isExecutingId === msg.id}
+                                        onClick={() => void executeApprovedAction(msg.id, msg.proposedAction!)}
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#0B0B0D] px-4 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                                      >
+                                        <Check size={14} weight="bold" />
+                                        <span>{isExecutingId === msg.id ? 'Menjalankan...' : 'Setujui & Eksekusi'}</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isExecutingId === msg.id}
+                                        onClick={() => cancelProposedAction(msg.id)}
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#0B0B0D]/15 bg-white px-4 text-xs font-semibold text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-[#0B0B0D]"
+                                      >
+                                        <X size={14} weight="bold" />
+                                        <span>Batal</span>
+                                      </button>
+                                    </div>
+                                  )}
+
+                                  {msg.actionResultNote && (
+                                    <p className="mt-2.5 text-xs font-semibold text-[#0B0B0D]">
+                                      {msg.actionResultNote}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+
+                    {isSending && (
+                      <div className="flex items-center gap-3 text-xs text-[#4B4B52]">
+                        <div className="flex h-7 w-7 items-center justify-center rounded-full border border-[#0B0B0D]/12 bg-white text-[#0B0B0D]">
+                          <Sparkle size={14} weight="fill" className="animate-pulse" />
+                        </div>
+                        <span>Asisten Dirut sedang berpikir...</span>
+                      </div>
+                    )}
+                    <div ref={chatEndRef} />
+                  </div>
+                </div>
+
+                {/* Sticky Bottom Pill Prompt Bar */}
+                <div className="shrink-0 bg-gradient-to-t from-[#F6F6F5] via-[#F6F6F5] to-transparent px-4 pt-2 pb-4 sm:px-6">
+                  {renderPromptBar(false)}
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        {/* VIEW 2: PUSTAKA SAMPLE DOKUMEN */}
+        {activeView === 'templates' && (
+          <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+            <div className="mx-auto grid max-w-5xl grid-cols-1 gap-6 lg:grid-cols-12">
+              <form
+                onSubmit={handleLearnTemplate}
+                className="space-y-4 rounded-2xl border border-[#0B0B0D]/10 bg-white p-6 lg:col-span-5"
+              >
+                <div>
+                  <h2 className="text-base font-bold text-[#0B0B0D]">Ajarkan Sample Dokumen Baru</h2>
+                  <p className="mt-1 text-xs text-[#4B4B52]">
+                    Unggah PDF/gambar dokumen resmi atau tempel teksnya agar AI meniru kop, penomoran, dan gaya hukumnya 100%.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[#0B0B0D]">Nama Template (Opsional)</label>
+                  <input
+                    type="text"
+                    value={tplName}
+                    onChange={(e) => setTplName(e.target.value)}
+                    placeholder="mis. Kontrak Retainer IT Rinz Group"
+                    className="h-10 w-full rounded-lg border border-[#0B0B0D]/15 bg-[#F6F6F5] px-3 text-sm text-[#0B0B0D] focus:border-[#0B0B0D] focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[#0B0B0D]">Kategori Dokumen</label>
+                  <CustomSelect value={tplCategory} onChange={setTplCategory} options={DOC_CATEGORIES} />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[#0B0B0D]">Unggah File Sample (PDF / PNG / JPG)</label>
+                  <input
+                    type="file"
+                    accept=".pdf,image/png,image/jpeg,image/webp"
+                    onChange={(e) => setTplFile(e.target.files?.[0] || null)}
+                    className="block w-full rounded-lg border border-dashed border-[#0B0B0D]/25 bg-[#F6F6F5] p-3 text-xs text-[#0B0B0D] file:mr-3 file:rounded-md file:border-0 file:bg-[#0B0B0D] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-[#0B0B0D]">Atau Tempel Teks Sample Dokumen</label>
+                  <textarea
+                    rows={5}
+                    value={tplRawText}
+                    onChange={(e) => setTplRawText(e.target.value)}
+                    placeholder="Tempel isi surat / kontrak contoh di sini jika tidak mengunggah file..."
+                    className="w-full rounded-lg border border-[#0B0B0D]/15 bg-[#F6F6F5] p-3 text-xs text-[#0B0B0D] focus:border-[#0B0B0D] focus:bg-white focus:outline-none"
+                  />
+                </div>
 
                 <button
                   type="submit"
-                  disabled={isSending || isRecording || !inputText.trim()}
-                  aria-label="Kirim perintah"
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#0B0B0D]/15 bg-white text-[#0B0B0D] transition-colors hover:bg-[#0B0B0D] hover:text-white disabled:opacity-40"
+                  disabled={isLearning}
+                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B0B0D] px-4 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                 >
-                  <PaperPlaneTilt size={18} weight="fill" />
+                  <FileArrowUp size={16} weight="bold" />
+                  <span>{isLearning ? 'AI Sedang Mempelajari Sample...' : 'Pelajari & Simpan Template'}</span>
                 </button>
               </form>
-            </div>
-          </div>
 
-          {/* Right Context Snapshot */}
-          <aside className="space-y-4 lg:col-span-4">
-            <div className="rounded-2xl border border-[#0B0B0D]/10 bg-white p-5">
-              <h2 className="text-sm font-bold text-[#0B0B0D]">Konteks Real-Time Aktif</h2>
-              <p className="mt-1 text-xs text-[#4B4B52]">
-                Data yang dibaca langsung oleh Asisten Dirut saat menjawab dan mengeksekusi perintah.
-              </p>
-              <dl className="mt-4 space-y-2.5 text-xs">
-                <div className="flex items-center justify-between border-b border-[#0B0B0D]/8 pb-2">
-                  <dt className="text-[#4B4B52]">Karyawan Aktif</dt>
-                  <dd className="font-bold text-[#0B0B0D]">{employees.length} orang</dd>
-                </div>
-                <div className="flex items-center justify-between border-b border-[#0B0B0D]/8 pb-2">
-                  <dt className="text-[#4B4B52]">Hadir Hari Ini (WIB)</dt>
-                  <dd className="font-bold text-[#0B0B0D]">{String(opsSummary.checked_in_today ?? 0)} orang</dd>
-                </div>
-                <div className="flex items-center justify-between border-b border-[#0B0B0D]/8 pb-2">
-                  <dt className="text-[#4B4B52]">Klien CRM Terdaftar</dt>
-                  <dd className="font-bold text-[#0B0B0D]">{accounts.length} akun</dd>
-                </div>
-                <div className="flex items-center justify-between border-b border-[#0B0B0D]/8 pb-2">
-                  <dt className="text-[#4B4B52]">Tiket Aktif</dt>
-                  <dd className="font-bold text-[#0B0B0D]">{String(opsSummary.open_tickets_count ?? 0)} tiket</dd>
-                </div>
-                <div className="flex items-center justify-between">
-                  <dt className="text-[#4B4B52]">Template Sample Dipelajari</dt>
-                  <dd className="font-bold text-[#0B0B0D]">{templates.length} template</dd>
-                </div>
-              </dl>
-            </div>
-
-            <div className="rounded-2xl border border-[#0B0B0D]/10 bg-white p-5">
-              <h2 className="text-sm font-bold text-[#0B0B0D]">Aturan Pengamanan Aksi</h2>
-              <ul className="mt-2.5 space-y-2 text-xs leading-relaxed text-[#4B4B52]">
-                <li>1. Semua perintah tulis selalu memunculkan kartu persetujuan sebelum masuk database.</li>
-                <li>2. Dokumen & kontrak meniru 100% template dari tab Pustaka Sample.</li>
-                <li>3. Riwayat dokumen resmi tersimpan permanen di tab Arsip Dokumen dan bisa dicetak A4.</li>
-              </ul>
-            </div>
-          </aside>
-        </div>
-      )}
-
-      {/* TAB 2: PUSTAKA SAMPLE DOKUMEN */}
-      {tab === 'templates' && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <form
-            onSubmit={handleLearnTemplate}
-            className="space-y-4 rounded-2xl border border-[#0B0B0D]/10 bg-white p-6 lg:col-span-5"
-          >
-            <div>
-              <h2 className="text-base font-bold text-[#0B0B0D]">Ajarkan Sample Dokumen Baru</h2>
-              <p className="mt-1 text-xs text-[#4B4B52]">
-                Unggah PDF/gambar dokumen resmi atau tempel teksnya. AI akan mengekstrak kop, nomor surat, gaya hukum, dan layout A4 agar ditiru 100%.
-              </p>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[#0B0B0D]">Nama Template (Opsional)</label>
-              <input
-                type="text"
-                value={tplName}
-                onChange={(e) => setTplName(e.target.value)}
-                placeholder="mis. Kontrak Retainer IT Rinz Group"
-                className="h-10 w-full rounded-lg border border-[#0B0B0D]/15 bg-[#F6F6F5] px-3 text-sm text-[#0B0B0D] focus:border-[#0B0B0D] focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[#0B0B0D]">Kategori Dokumen</label>
-              <CustomSelect value={tplCategory} onChange={setTplCategory} options={DOC_CATEGORIES} />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[#0B0B0D]">Unggah File Sample (PDF / PNG / JPG)</label>
-              <input
-                type="file"
-                accept=".pdf,image/png,image/jpeg,image/webp"
-                onChange={(e) => setTplFile(e.target.files?.[0] || null)}
-                className="block w-full rounded-lg border border-dashed border-[#0B0B0D]/25 bg-[#F6F6F5] p-3 text-xs text-[#0B0B0D] file:mr-3 file:rounded-md file:border-0 file:bg-[#0B0B0D] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-[#0B0B0D]">Atau Tempel Teks Sample Dokumen</label>
-              <textarea
-                rows={5}
-                value={tplRawText}
-                onChange={(e) => setTplRawText(e.target.value)}
-                placeholder="Tempel isi surat / kontrak contoh di sini jika tidak mengunggah file..."
-                className="w-full rounded-lg border border-[#0B0B0D]/15 bg-[#F6F6F5] p-3 text-xs text-[#0B0B0D] focus:border-[#0B0B0D] focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={isLearning}
-              className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B0B0D] px-4 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              <FileArrowUp size={16} weight="bold" />
-              <span>{isLearning ? 'AI Sedang Mempelajari Sample...' : 'Pelajari & Simpan Template'}</span>
-            </button>
-          </form>
-
-          <div className="space-y-3 lg:col-span-7">
-            {templates.length === 0 ? (
-              <div className="rounded-2xl border border-[#0B0B0D]/10 bg-white p-8 text-center text-xs text-[#4B4B52]">
-                Belum ada template sample. Unggah sample dokumen pertama Anda di sebelah kiri agar AI meniru standar dokumen Rinz Group 100%.
-              </div>
-            ) : (
-              templates.map((tpl) => (
-                <div
-                  key={tpl.id}
-                  className="rounded-2xl border border-[#0B0B0D]/10 bg-white p-5"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <span className="rounded-md bg-[#F6F6F5] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#4B4B52]">
-                        {tpl.category}
-                      </span>
-                      <h3 className="mt-1.5 text-sm font-bold text-[#0B0B0D]">{tpl.name}</h3>
-                      <p className="mt-0.5 text-xs text-[#4B4B52]">Pola Nomor: {tpl.number_pattern}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPreviewDoc({ title: tpl.name, docNumber: tpl.number_pattern, html: tpl.html_template })
-                        }
-                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#0B0B0D]/15 bg-white px-3 text-xs font-semibold text-[#0B0B0D] hover:bg-[#F6F6F5]"
-                      >
-                        <FileText size={14} /> Pratinjau
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteTemplate(tpl)}
-                        aria-label={`Hapus template ${tpl.name}`}
-                        className="flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-[#0B0B0D]/15 text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-red-600"
-                      >
-                        <Trash size={14} />
-                      </button>
-                    </div>
+              <div className="space-y-3 lg:col-span-7">
+                {templates.length === 0 ? (
+                  <div className="rounded-2xl border border-[#0B0B0D]/10 bg-white p-8 text-center text-xs text-[#4B4B52]">
+                    Belum ada template sample. Unggah sample dokumen pertama Anda di sebelah kiri agar AI meniru standar dokumen Rinz Group 100%.
                   </div>
-                  {tpl.style_guidelines && (
-                    <p className="mt-3 rounded-lg bg-[#F6F6F5] p-3 text-xs leading-relaxed text-[#4B4B52]">
-                      {tpl.style_guidelines}
-                    </p>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: ARSIP DOKUMEN RESMI */}
-      {tab === 'archive' && (
-        <div className="rounded-2xl border border-[#0B0B0D]/10 bg-white">
-          {archiveDocs.length === 0 ? (
-            <div className="p-8 text-center text-xs text-[#4B4B52]">
-              Belum ada dokumen resmi yang dihasilkan. Minta Asisten Jarvis membuat surat tugas, MoU, memo, atau kontrak klien.
-            </div>
-          ) : (
-            <div className="divide-y divide-[#0B0B0D]/8">
-              {archiveDocs.map((doc) => (
-                <div
-                  key={doc.id}
-                  className="flex flex-col justify-between gap-3 p-5 sm:flex-row sm:items-center"
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-md bg-[#F6F6F5] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#4B4B52]">
-                        {doc.category}
-                      </span>
-                      {doc.doc_number && (
-                        <span className="text-xs font-semibold text-[#4B4B52]">{doc.doc_number}</span>
+                ) : (
+                  templates.map((tpl) => (
+                    <div key={tpl.id} className="rounded-2xl border border-[#0B0B0D]/10 bg-white p-5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <span className="rounded-md bg-[#F6F6F5] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#4B4B52]">
+                            {tpl.category}
+                          </span>
+                          <h3 className="mt-1.5 text-sm font-bold text-[#0B0B0D]">{tpl.name}</h3>
+                          <p className="mt-0.5 text-xs text-[#4B4B52]">Pola Nomor: {tpl.number_pattern}</p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewDoc({ title: tpl.name, docNumber: tpl.number_pattern, html: tpl.html_template })
+                            }
+                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#0B0B0D]/15 bg-white px-3 text-xs font-semibold text-[#0B0B0D] hover:bg-[#F6F6F5]"
+                          >
+                            <FileText size={14} /> Pratinjau
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteTemplate(tpl)}
+                            aria-label={`Hapus template ${tpl.name}`}
+                            className="flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-[#0B0B0D]/15 text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-red-600"
+                          >
+                            <Trash size={14} />
+                          </button>
+                        </div>
+                      </div>
+                      {tpl.style_guidelines && (
+                        <p className="mt-3 rounded-lg bg-[#F6F6F5] p-3 text-xs leading-relaxed text-[#4B4B52]">
+                          {tpl.style_guidelines}
+                        </p>
                       )}
                     </div>
-                    <h3 className="mt-1 text-sm font-bold text-[#0B0B0D]">{doc.title}</h3>
-                    <p className="mt-0.5 text-[11px] text-[#4B4B52]">
-                      Dibuat {new Date(doc.created_at).toLocaleString('id-ID')}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPreviewDoc({ title: doc.title, docNumber: doc.doc_number, html: doc.rendered_html })
-                      }
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-3.5 text-xs font-bold text-white hover:opacity-90"
-                    >
-                      <Printer size={14} weight="bold" /> Preview &amp; Cetak PDF
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteArchive(doc)}
-                      aria-label={`Hapus dokumen ${doc.title}`}
-                      className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#0B0B0D]/15 text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-red-600"
-                    >
-                      <Trash size={15} />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                  ))
+                )}
+              </div>
             </div>
-          )}
+          </div>
+        )}
+
+        {/* VIEW 3: ARSIP DOKUMEN RESMI */}
+        {activeView === 'archive' && (
+          <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+            <div className="mx-auto max-w-4xl rounded-2xl border border-[#0B0B0D]/10 bg-white">
+              {archiveDocs.length === 0 ? (
+                <div className="p-8 text-center text-xs text-[#4B4B52]">
+                  Belum ada dokumen resmi yang dihasilkan. Minta Asisten Dirut membuat surat tugas, MoU, memo, atau kontrak klien.
+                </div>
+              ) : (
+                <div className="divide-y divide-[#0B0B0D]/8">
+                  {archiveDocs.map((doc) => (
+                    <div
+                      key={doc.id}
+                      className="flex flex-col justify-between gap-3 p-5 sm:flex-row sm:items-center"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded-md bg-[#F6F6F5] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#4B4B52]">
+                            {doc.category}
+                          </span>
+                          {doc.doc_number && (
+                            <span className="text-xs font-semibold text-[#4B4B52]">{doc.doc_number}</span>
+                          )}
+                        </div>
+                        <h3 className="mt-1 text-sm font-bold text-[#0B0B0D]">{doc.title}</h3>
+                        <p className="mt-0.5 text-[11px] text-[#4B4B52]">
+                          Dibuat {new Date(doc.created_at).toLocaleString('id-ID')}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewDoc({ title: doc.title, docNumber: doc.doc_number, html: doc.rendered_html })
+                          }
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-3.5 text-xs font-bold text-white hover:opacity-90"
+                        >
+                          <Printer size={14} weight="bold" /> Preview &amp; Cetak PDF
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteArchive(doc)}
+                          aria-label={`Hapus dokumen ${doc.title}`}
+                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#0B0B0D]/15 text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-red-600"
+                        >
+                          <Trash size={15} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* LIVE CONTEXT MODAL */}
+      {showContextModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Konteks Real-Time Aktif"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
+          onClick={() => setShowContextModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#0B0B0D]/12 bg-white p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#0B0B0D]/10 pb-3">
+              <h2 className="text-sm font-bold text-[#0B0B0D]">Konteks Real-Time Aktif</h2>
+              <button
+                type="button"
+                onClick={() => setShowContextModal(false)}
+                aria-label="Tutup konteks"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-[#4B4B52] hover:bg-[#F6F6F5]"
+              >
+                <X size={16} weight="bold" />
+              </button>
+            </div>
+            <p className="mt-2.5 text-xs text-[#4B4B52]">
+              Data yang dibaca langsung oleh Asisten Dirut saat menjawab dan mengeksekusi perintah.
+            </p>
+            <dl className="mt-4 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between border-b border-[#0B0B0D]/8 pb-2">
+                <dt className="text-[#4B4B52]">Karyawan Aktif</dt>
+                <dd className="font-bold text-[#0B0B0D]">{employees.length} orang</dd>
+              </div>
+              <div className="flex items-center justify-between border-b border-[#0B0B0D]/8 pb-2">
+                <dt className="text-[#4B4B52]">Hadir Hari Ini (WIB)</dt>
+                <dd className="font-bold text-[#0B0B0D]">{String(opsSummary.checked_in_today ?? 0)} orang</dd>
+              </div>
+              <div className="flex items-center justify-between border-b border-[#0B0B0D]/8 pb-2">
+                <dt className="text-[#4B4B52]">Klien CRM Terdaftar</dt>
+                <dd className="font-bold text-[#0B0B0D]">{accounts.length} akun</dd>
+              </div>
+              <div className="flex items-center justify-between border-b border-[#0B0B0D]/8 pb-2">
+                <dt className="text-[#4B4B52]">Tiket Aktif</dt>
+                <dd className="font-bold text-[#0B0B0D]">{String(opsSummary.open_tickets_count ?? 0)} tiket</dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-[#4B4B52]">Template Sample Dipelajari</dt>
+                <dd className="font-bold text-[#0B0B0D]">{templates.length} template</dd>
+              </div>
+            </dl>
+          </div>
         </div>
       )}
 

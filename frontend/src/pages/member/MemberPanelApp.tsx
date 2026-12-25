@@ -45,6 +45,7 @@ export function MemberPanelApp() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/download" element={<DownloadAppPage />} />
             <Route path="/portal" element={<ClientPortalPage />} />
+            <Route path="/executive-ai" element={<ExecutiveAgentPage />} />
             <Route element={<MemberLayout />}>
               <Route path="/" element={<DashboardPage />} />
               <Route path="/crm" element={<CrmPage />} />
@@ -52,7 +53,6 @@ export function MemberPanelApp() {
               <Route path="/tickets/:id" element={<TicketDetailPage />} />
               <Route path="/billing" element={<ErpBillingPage />} />
               <Route path="/board" element={<BoardRoomPage />} />
-              <Route path="/executive-ai" element={<ExecutiveAgentPage />} />
               <Route path="/calendar" element={<CalendarPage />} />
               <Route path="/guides" element={<GuidesPage />} />
               <Route path="/missions" element={<MissionsPage />} />
