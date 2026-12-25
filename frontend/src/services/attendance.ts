@@ -2,6 +2,11 @@ import { supabase } from './supabase'
 
 export type WorkMode = 'wfh' | 'wfo' | 'mobile'
 
+export type WorkHoliday = {
+  date: string // YYYY-MM-DD
+  name: string
+}
+
 export type WorkSchedule = {
   id: string
   active_days: number[] // 1=Mon .. 7=Sun
@@ -10,6 +15,7 @@ export type WorkSchedule = {
   timezone: string
   enforce_checkin: boolean
   min_progress_chars: number
+  holidays: WorkHoliday[]
   updated_at?: string
 }
 
@@ -50,6 +56,25 @@ export const DEFAULT_WORK_SCHEDULE: WorkSchedule = {
   timezone: 'Asia/Jakarta',
   enforce_checkin: true,
   min_progress_chars: 15,
+  holidays: [],
+}
+
+function normalizeHolidays(raw: unknown): WorkHoliday[] {
+  if (!Array.isArray(raw)) return []
+  const byDate = new Map<string, WorkHoliday>()
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const date = String((item as any).date || '').trim().slice(0, 10)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue
+    const name = String((item as any).name || 'Hari Libur').trim() || 'Hari Libur'
+    byDate.set(date, { date, name })
+  }
+  return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date))
+}
+
+export function getTodayHoliday(schedule: WorkSchedule, now: Date = new Date()): WorkHoliday | null {
+  const { dateStr } = getWibParts(now)
+  return (schedule.holidays || []).find((h) => h.date === dateStr) || null
 }
 
 export function getWibParts(now: Date = new Date()) {
@@ -77,6 +102,7 @@ export function parseTimeToMinutes(timeStr: string): number {
 
 export function isWithinWorkWindow(schedule: WorkSchedule, now: Date = new Date()): boolean {
   if (!schedule.enforce_checkin) return false
+  if (getTodayHoliday(schedule, now)) return false
   const { isoDay, minutesOfDay } = getWibParts(now)
   if (!schedule.active_days.includes(isoDay)) return false
   const startMin = parseTimeToMinutes(schedule.window_start)
@@ -114,11 +140,15 @@ export async function fetchWorkSchedule(): Promise<WorkSchedule> {
     ...data,
     window_start: String(data.window_start || '08:00').slice(0, 5),
     window_end: String(data.window_end || '17:00').slice(0, 5),
+    holidays: normalizeHolidays(data.holidays),
   } as WorkSchedule
 }
 
 export async function updateWorkSchedule(
-  payload: Pick<WorkSchedule, 'active_days' | 'window_start' | 'window_end' | 'enforce_checkin' | 'min_progress_chars'>,
+  payload: Pick<
+    WorkSchedule,
+    'active_days' | 'window_start' | 'window_end' | 'enforce_checkin' | 'min_progress_chars' | 'holidays'
+  >,
   userId: string
 ): Promise<WorkSchedule> {
   const { data, error } = await supabase
@@ -127,6 +157,7 @@ export async function updateWorkSchedule(
       {
         id: 'default',
         ...payload,
+        holidays: normalizeHolidays(payload.holidays),
         timezone: 'Asia/Jakarta',
         updated_by: userId,
         updated_at: new Date().toISOString(),
@@ -142,6 +173,7 @@ export async function updateWorkSchedule(
     ...data,
     window_start: String(data.window_start || '08:00').slice(0, 5),
     window_end: String(data.window_end || '17:00').slice(0, 5),
+    holidays: normalizeHolidays(data.holidays),
   } as WorkSchedule
 }
 

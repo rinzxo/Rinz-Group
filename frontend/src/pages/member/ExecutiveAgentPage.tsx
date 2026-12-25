@@ -27,7 +27,14 @@ import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
 import { supabase } from '../../services/supabase'
 import { createContract, fetchAccounts, fetchIsMajorityDirector } from '../../services/psa'
-import { fetchTeamAttendanceByDate, getWibParts } from '../../services/attendance'
+import {
+  DEFAULT_WORK_SCHEDULE,
+  fetchTeamAttendanceByDate,
+  fetchWorkSchedule,
+  getWibParts,
+  updateWorkSchedule,
+  type WorkSchedule,
+} from '../../services/attendance'
 import { sendPushNotification } from '../../services/notify'
 import { CustomSelect } from '../../components/ui/CustomSelect'
 
@@ -41,6 +48,7 @@ type ProposedAction = {
     | 'broadcast_announcement'
     | 'create_calendar_event'
     | 'create_board_proposal'
+    | 'update_work_schedule'
   summary: string
   payload: Record<string, any>
 }
@@ -179,6 +187,7 @@ export function ExecutiveAgentPage() {
   const [accounts, setAccounts] = useState<Array<{ id: string; name: string; code: string }>>([])
   const [opsSummary, setOpsSummary] = useState<Record<string, unknown>>({})
   const [payrollSummary, setPayrollSummary] = useState<Record<string, unknown>>({})
+  const [workSchedule, setWorkSchedule] = useState<WorkSchedule>(DEFAULT_WORK_SCHEDULE)
   const [extraContext, setExtraContext] = useState<Record<string, unknown>>({})
   const [templates, setTemplates] = useState<DocTemplate[]>([])
   const [archiveDocs, setArchiveDocs] = useState<GeneratedDoc[]>([])
@@ -277,6 +286,7 @@ export function ExecutiveAgentPage() {
       withdrawalsRes,
       eventsRes,
       banksRes,
+      schedData,
       tplRes,
       docRes,
     ] = await Promise.all([
@@ -308,6 +318,7 @@ export function ExecutiveAgentPage() {
       supabase.from('withdrawals').select('id, amount_rvc, status, created_at').order('created_at', { ascending: false }).limit(15),
       supabase.from('calendar_events').select('title, event_date, description').gte('event_date', today).order('event_date', { ascending: true }).limit(10),
       supabase.from('company_bank_accounts').select('bank_name, account_number, account_holder, is_default'),
+      fetchWorkSchedule().catch(() => DEFAULT_WORK_SCHEDULE),
       supabase.from('executive_doc_templates').select('*').order('created_at', { ascending: false }),
       supabase.from('executive_generated_docs').select('*').order('created_at', { ascending: false }).limit(50),
     ])
@@ -409,6 +420,7 @@ export function ExecutiveAgentPage() {
       })),
     })
 
+    setWorkSchedule(schedData)
     setExtraContext({
       businessAssets: businessAssetsRes.data || [],
       equityHoldings: equityRes.data || [],
@@ -517,6 +529,7 @@ export function ExecutiveAgentPage() {
     accounts,
     opsSummary,
     payrollSummary,
+    workSchedule,
     ...extraContext,
     templates: templates.map((t) => ({
       id: t.id,
@@ -833,6 +846,36 @@ export function ExecutiveAgentPage() {
         ])
         if (error) throw error
         resultNote = `Proposal "${p.title}" telah diajukan ke Board of Executive untuk voting.`
+      } else if (action.type === 'update_work_schedule') {
+        if (!profile?.id) throw new Error('Profil tidak ditemukan.')
+        const removeSet = new Set(
+          Array.isArray(p.remove_holiday_dates) ? p.remove_holiday_dates.map((d: any) => String(d).slice(0, 10)) : []
+        )
+        const mergedHolidays = (workSchedule.holidays || []).filter((h) => !removeSet.has(h.date))
+        if (Array.isArray(p.add_holidays)) {
+          for (const h of p.add_holidays) {
+            const d = String(h?.date || '').slice(0, 10)
+            if (/^\d{4}-\d{2}-\d{2}$/.test(d)) {
+              const idx = mergedHolidays.findIndex((x) => x.date === d)
+              const entry = { date: d, name: String(h?.name || 'Hari Libur').trim() || 'Hari Libur' }
+              if (idx >= 0) mergedHolidays[idx] = entry
+              else mergedHolidays.push(entry)
+            }
+          }
+        }
+        const saved = await updateWorkSchedule(
+          {
+            active_days: Array.isArray(p.active_days) && p.active_days.length > 0 ? p.active_days : workSchedule.active_days,
+            window_start: p.window_start || workSchedule.window_start,
+            window_end: p.window_end || workSchedule.window_end,
+            enforce_checkin: typeof p.enforce_checkin === 'boolean' ? p.enforce_checkin : workSchedule.enforce_checkin,
+            min_progress_chars: workSchedule.min_progress_chars,
+            holidays: mergedHolidays,
+          },
+          profile.id
+        )
+        setWorkSchedule(saved)
+        resultNote = `Jadwal jam kerja (${saved.window_start}-${saved.window_end} WIB) & ${saved.holidays.length} tanggal libur sudah diperbarui.`
       }
 
       updateThreadMessages(activeThreadId, (prev) =>
@@ -1391,7 +1434,7 @@ export function ExecutiveAgentPage() {
                                           <span className="font-semibold text-[#0B0B0D]">
                                             {k.replace(/_/g, ' ')}:
                                           </span>{' '}
-                                          {String(v)}
+                                          {typeof v === 'object' ? JSON.stringify(v) : String(v)}
                                         </div>
                                       ))}
                                   </div>

@@ -27,9 +27,13 @@ CREATE TABLE IF NOT EXISTS public.work_schedules (
   timezone text NOT NULL DEFAULT 'Asia/Jakarta',
   enforce_checkin boolean NOT NULL DEFAULT true,
   min_progress_chars integer NOT NULL DEFAULT 15,
+  holidays jsonb NOT NULL DEFAULT '[]'::jsonb, -- Array of { "date": "YYYY-MM-DD", "name": "Libur Nasional" }
   updated_by uuid REFERENCES public.employee_profiles(id) ON DELETE SET NULL,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.work_schedules
+  ADD COLUMN IF NOT EXISTS holidays jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 INSERT INTO public.work_schedules (id)
 VALUES ('default')

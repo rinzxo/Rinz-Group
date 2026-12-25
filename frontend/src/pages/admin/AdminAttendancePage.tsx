@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowSquareOut, Check, Clock, LockSimple } from '@phosphor-icons/react'
+import { ArrowSquareOut, CalendarX, Check, Clock, LockSimple, Plus, Trash } from '@phosphor-icons/react'
 import { supabase } from '../../services/supabase'
 import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
@@ -46,6 +46,8 @@ export function AdminAttendancePage() {
   const [schedule, setSchedule] = useState<WorkSchedule>(DEFAULT_WORK_SCHEDULE)
   const [canEditSchedule, setCanEditSchedule] = useState(false)
   const [isSavingSchedule, setIsSavingSchedule] = useState(false)
+  const [newHolidayDate, setNewHolidayDate] = useState('')
+  const [newHolidayName, setNewHolidayName] = useState('')
 
   useEffect(() => {
     void loadInitial()
@@ -93,6 +95,28 @@ export function AdminAttendancePage() {
     })
   }
 
+  const addHoliday = () => {
+    if (!canEditSchedule || !newHolidayDate) return
+    const label = newHolidayName.trim() || 'Hari Libur / Tanggal Merah'
+    setSchedule((prev) => {
+      const filtered = (prev.holidays || []).filter((h) => h.date !== newHolidayDate)
+      const next = [...filtered, { date: newHolidayDate, name: label }].sort((a, b) =>
+        a.date.localeCompare(b.date)
+      )
+      return { ...prev, holidays: next }
+    })
+    setNewHolidayDate('')
+    setNewHolidayName('')
+  }
+
+  const removeHoliday = (date: string) => {
+    if (!canEditSchedule) return
+    setSchedule((prev) => ({
+      ...prev,
+      holidays: (prev.holidays || []).filter((h) => h.date !== date),
+    }))
+  }
+
   const handleSaveSchedule = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!profile || !canEditSchedule) return
@@ -105,11 +129,12 @@ export function AdminAttendancePage() {
           window_end: schedule.window_end,
           enforce_checkin: schedule.enforce_checkin,
           min_progress_chars: Math.max(5, Number(schedule.min_progress_chars) || 15),
+          holidays: schedule.holidays || [],
         },
         profile.id
       )
       setSchedule(saved)
-      await showAlert('Jadwal dan jam kerja berhasil disimpan.', 'Tersimpan')
+      await showAlert('Jadwal, jam kerja, dan daftar tanggal libur berhasil disimpan.', 'Tersimpan')
     } catch (err: any) {
       await showAlert('Gagal menyimpan jadwal kerja: ' + err.message, 'Error')
     } finally {
@@ -394,6 +419,74 @@ export function AdminAttendancePage() {
             />
             Wajibkan pop-up Check-In saat karyawan login di dalam jam kerja aktif
           </label>
+
+          {/* Tanggal Libur / Hari Merah */}
+          <div className="space-y-3 border-t border-[#0B0B0D]/10 pt-5">
+            <div className="flex items-center gap-2">
+              <CalendarX size={16} weight="bold" className="text-[#0B0B0D]" aria-hidden="true" />
+              <div>
+                <h3 className="text-xs font-bold text-[#0B0B0D]">Tanggal Libur / Hari Merah</h3>
+                <p className="text-[11px] text-[#4B4B52]">
+                  Pada tanggal libur di bawah, sistem otomatis menonaktifkan kewajiban Check-In.
+                </p>
+              </div>
+            </div>
+
+            {canEditSchedule && (
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  type="date"
+                  value={newHolidayDate}
+                  onChange={(e) => setNewHolidayDate(e.target.value)}
+                  className="min-h-[38px] rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-xs font-semibold text-[#0B0B0D]"
+                />
+                <input
+                  type="text"
+                  value={newHolidayName}
+                  onChange={(e) => setNewHolidayName(e.target.value)}
+                  placeholder="Keterangan libur (mis. Libur Tahun Baru)"
+                  className="min-h-[38px] flex-1 rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-xs text-[#0B0B0D]"
+                />
+                <button
+                  type="button"
+                  onClick={addHoliday}
+                  disabled={!newHolidayDate}
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[#0B0B0D] bg-white px-3.5 text-xs font-bold text-[#0B0B0D] hover:bg-[#0B0B0D] hover:text-white disabled:opacity-40"
+                >
+                  <Plus size={14} weight="bold" /> Tambah
+                </button>
+              </div>
+            )}
+
+            {(schedule.holidays || []).length === 0 ? (
+              <p className="rounded-lg bg-[#F6F6F5] px-3 py-2.5 text-xs text-[#4B4B52]">
+                Belum ada tanggal libur / hari merah yang diatur.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#0B0B0D]/8 rounded-lg border border-[#0B0B0D]/10 bg-[#F6F6F5]/60">
+                {(schedule.holidays || []).map((h) => (
+                  <div key={h.date} className="flex items-center justify-between gap-2 px-3 py-2 text-xs">
+                    <div className="flex items-center gap-2.5">
+                      <span className="rounded bg-white px-2 py-0.5 font-bold tabular-nums text-[#0B0B0D] border border-[#0B0B0D]/10">
+                        {h.date}
+                      </span>
+                      <span className="font-medium text-[#0B0B0D]">{h.name}</span>
+                    </div>
+                    {canEditSchedule && (
+                      <button
+                        type="button"
+                        onClick={() => removeHoliday(h.date)}
+                        aria-label={`Hapus libur ${h.date}`}
+                        className="flex h-7 w-7 items-center justify-center rounded-md text-[#4B4B52] hover:bg-white hover:text-red-600"
+                      >
+                        <Trash size={14} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           {canEditSchedule && (
             <button

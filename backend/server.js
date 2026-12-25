@@ -1151,6 +1151,7 @@ KONTEKS ORGANISASI REAL-TIME (SATU-SATUNYA SUMBER KEBENARAN INTERNAL):
 - Daftar Klien / Accounts CRM: ${JSON.stringify(context.accounts || [])}
 - Proposal & Voting Board of Executive: ${JSON.stringify(context.boardProposals || [])}
 - Agenda Kalender Mendatang: ${JSON.stringify(context.upcomingEvents || [])}
+- Jadwal Jam Kerja & Daftar Tanggal Libur / Hari Merah Aktif: ${JSON.stringify(context.workSchedule || {})}
 - Ringkasan Operasional & Keuangan Hari Ini (Kehadiran, Tiket, Piutang, Kas, Kontrak Aktif, Misi): ${JSON.stringify(context.opsSummary || {})}
 - Pustaka Template Dokumen Resmi Rinz Group (WAJIB TIRU 100% jika diminta membuat dokumen/kontrak yang cocok): ${JSON.stringify((context.templates || []).map((t) => ({ id: t.id, name: t.name, category: t.category, number_pattern: t.number_pattern, style_guidelines: t.style_guidelines, html_template: t.html_template })))}
 
@@ -1163,7 +1164,7 @@ Jika kamu mengisi "tool_call", sistem akan mengeksekusinya secara live dan menge
 ATURAN WAJIB:
 1. ANTI-HALUSINASI (MUTLAK): DILARANG KERAS MENGARANG, MENEBAK, ATAU MENGIRA-NGIRA ANGKA! Semua angka omzet, profit, pertumbuhan, gaji, total payroll, saldo kas, piutang, jumlah karyawan, dan absen WAJIB 100% persis sama dengan data JSON di KONTEKS ORGANISASI REAL-TIME atau hasil tool internet. Jika suatu data benar-benar kosong atau tidak ada di konteks, bilang jujur bahwa datanya belum tercatat di database.
 2. Untuk semua perintah yang sifatnya membaca/bertanya/riset, jawab langsung secara ringkas & akurat dengan "proposed_action": null.
-3. Untuk semua perintah yang sifatnya EKSEKUSI/MENULIS (delegasi misi/tugas, buat kontrak klien, buat dokumen resmi/surat/MOU/memo/SP, broadcast pengumuman, jadwalkan kalender, atau ajukan proposal Board), WAJIB isi "proposed_action" agar ${directorFirstName} dapat meninjau & klik "Setujui & Eksekusi". Jangan pernah mengklaim aksi sudah dieksekusi sebelum disetujui.
+3. Untuk semua perintah yang sifatnya EKSEKUSI/MENULIS (delegasi misi/tugas, buat kontrak klien, buat dokumen resmi/surat/MOU/memo/SP, broadcast pengumuman, jadwalkan agenda kalender, atur jam kerja / tambah atau hapus tanggal libur hari merah, atau ajukan proposal Board), WAJIB isi "proposed_action" agar ${directorFirstName} dapat meninjau & klik "Setujui & Eksekusi". Jangan pernah mengklaim aksi sudah dieksekusi sebelum disetujui.
 4. Jika diminta membuat dokumen/kontrak:
    - Jika ada template di Pustaka Template Dokumen yang cocok, TIRU 100% struktur HTML/CSS, format penomoran, kop surat, gaya bahasa hukum, dan blok tanda tangannya.
    - Jika belum ada template yang cocok, buat dokumen HTML A4 print-ready profesional ber-kop resmi RINZ GROUP (putih bersih, font serif/sans rapi, nomor surat, pasal terstruktur, blok tanda tangan Direktur Umum).
@@ -1175,7 +1176,7 @@ FORMAT OUTPUT WAJIB JSON MURNI:
   "tool_call": null | { "name": "web_search" | "http_fetch", "args": { "query": "...", "url": "...", "method": "GET" } },
   "reply": "jawaban ringkas dan profesional (kosongkan jika sedang memanggil tool_call)",
   "proposed_action": null | {
-    "type": "delegate_mission" | "create_contract" | "generate_document" | "broadcast_announcement" | "create_calendar_event" | "create_board_proposal",
+    "type": "delegate_mission" | "create_contract" | "generate_document" | "broadcast_announcement" | "create_calendar_event" | "create_board_proposal" | "update_work_schedule",
     "summary": "Ringkasan singkat aksi untuk kartu persetujuan",
     "payload": {
       // delegate_mission: { "title", "description", "target_type": "individual"|"position"|"global", "target_employee_id", "target_employee_name", "target_position_id", "deadline": "YYYY-MM-DD", "deadline_date": "YYYY-MM-DD", "reward_exp": 200, "reward_idr": 50000 }
@@ -1184,6 +1185,7 @@ FORMAT OUTPUT WAJIB JSON MURNI:
       // broadcast_announcement: { "title", "content" }
       // create_calendar_event: { "title", "description", "event_date": "YYYY-MM-DD" }
       // create_board_proposal: { "title", "description", "category": "kebijakan"|"keuangan"|"ekspansi"|"operasional" }
+      // update_work_schedule: { "active_days": [1,2,3,4,5], "window_start": "09:00", "window_end": "17:00", "enforce_checkin": true, "add_holidays": [{"date": "YYYY-MM-DD", "name": "Libur Tahun Baru"}], "remove_holiday_dates": ["YYYY-MM-DD"] } (isi hanya field yang diubah)
     }
   }
 }`
