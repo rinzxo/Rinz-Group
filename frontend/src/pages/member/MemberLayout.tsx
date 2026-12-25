@@ -1,6 +1,6 @@
 import { Outlet, Link, NavLink, useLocation, Navigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   BookOpenText,
   Briefcase,
@@ -12,6 +12,7 @@ import {
   List,
   Receipt,
   SignOut,
+  Sparkle,
   SquaresFour,
   Ticket as TicketIcon,
   UserCircle,
@@ -21,6 +22,7 @@ import {
 import { useMember } from '../../context/MemberContext'
 import { NdaGateway } from '../../components/NdaGateway'
 import { AttendanceGateway } from '../../components/AttendanceGateway'
+import { fetchIsMajorityDirector } from '../../services/psa'
 
 type NavIconItem = {
   to: string
@@ -36,6 +38,7 @@ const primaryTabs = [
   { to: '/missions', label: 'Work' },
   { to: '/billing', label: 'Billing' },
   { to: '/board', label: 'Board' },
+  { to: '/executive-ai', label: 'Asisten AI' },
   { to: '/chat', label: 'Diskusi' },
 ]
 
@@ -46,6 +49,7 @@ const railItems: NavIconItem[] = [
   { to: '/missions', label: 'Work & Missions', Icon: CheckSquareOffset },
   { to: '/billing', label: 'ERP Billing', Icon: Receipt },
   { to: '/board', label: 'Board of Executive', Icon: Gavel },
+  { to: '/executive-ai', label: 'Asisten AI Dirut', Icon: Sparkle },
   { to: '/chat', label: 'Diskusi Tim', Icon: ChatsCircle },
   { to: '/calendar', label: 'Calendar', Icon: CalendarBlank },
   { to: '/guides', label: 'Panduan Jabatan', Icon: BookOpenText },
@@ -58,6 +62,18 @@ export function MemberLayout() {
   const { isLoading, profile } = useMember()
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
   const [avatarFailed, setAvatarFailed] = useState(false)
+  const [isMajorityDirector, setIsMajorityDirector] = useState(false)
+
+  useEffect(() => {
+    if (!profile?.id) return
+    let active = true
+    void fetchIsMajorityDirector().then((ok) => {
+      if (active) setIsMajorityDirector(ok)
+    })
+    return () => {
+      active = false
+    }
+  }, [profile?.id])
 
   const closeMenu = () => setIsMobileMenuOpen(false)
 
@@ -90,10 +106,16 @@ export function MemberLayout() {
     (profile.sharePct ?? 0) > 0
 
   const visiblePrimaryTabs = primaryTabs.filter(
-    (t) => (t.to !== '/billing' || canViewBilling) && (t.to !== '/board' || canViewBoard)
+    (t) =>
+      (t.to !== '/billing' || canViewBilling) &&
+      (t.to !== '/board' || canViewBoard) &&
+      (t.to !== '/executive-ai' || isMajorityDirector)
   )
   const visibleRailItems = railItems.filter(
-    (i) => (i.to !== '/billing' || canViewBilling) && (i.to !== '/board' || canViewBoard)
+    (i) =>
+      (i.to !== '/billing' || canViewBilling) &&
+      (i.to !== '/board' || canViewBoard) &&
+      (i.to !== '/executive-ai' || isMajorityDirector)
   )
 
   const isAdminEligible =

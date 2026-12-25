@@ -898,6 +898,216 @@ app.get('/api/finance/live-feeds', async (_req, res) => {
   })
 })
 
+// ---------- EXECUTIVE AGENTIC AI (JARVIS MODE — KHUSUS DIREKTUR UMUM) ----------
+const execAgentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024 }
+})
+
+function extractJsonObject(rawText) {
+  const cleaned = String(rawText || '')
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim()
+  return JSON.parse(cleaned)
+}
+
+app.post('/api/executive-agent/chat', execAgentUpload.single('audio'), async (req, res) => {
+  try {
+    const apiKey = process.env.GEMINI_API_KEY?.trim()
+    if (!apiKey) {
+      return res.status(500).json({ error: 'GEMINI_API_KEY belum dikonfigurasi di server.' })
+    }
+
+    const ai = new GoogleGenAI({ apiKey })
+    const rawMessage = typeof req.body?.message === 'string' ? req.body.message.trim() : ''
+    let context = {}
+    if (typeof req.body?.context === 'string') {
+      try { context = JSON.parse(req.body.context) } catch { context = {} }
+    } else if (req.body?.context && typeof req.body.context === 'object') {
+      context = req.body.context
+    }
+    let history = []
+    if (typeof req.body?.history === 'string') {
+      try { history = JSON.parse(req.body.history) } catch { history = [] }
+    } else if (Array.isArray(req.body?.history)) {
+      history = req.body.history
+    }
+
+    if (!rawMessage && !req.file) {
+      return res.status(400).json({ error: 'Pesan teks atau rekaman suara wajib diisi.' })
+    }
+
+    const todayWib = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10)
+
+    const systemInstruction = `Anda adalah "Rinz Executive AI" (gaya Jarvis — cerdas, tegas, ringkas, profesional dalam Bahasa Indonesia), asisten agentic khusus untuk Direktur Umum Rinz Group (${context.directorName || 'Direktur Umum'}).
+Tanggal hari ini (WIB): ${todayWib}.
+
+KONTEKS ORGANISASI REAL-TIME:
+- Daftar Karyawan Aktif: ${JSON.stringify(context.employees || [])}
+- Daftar Jabatan: ${JSON.stringify(context.positions || [])}
+- Daftar Klien / Accounts CRM: ${JSON.stringify(context.accounts || [])}
+- Ringkasan Operasional Hari Ini (Kehadiran, Tiket, Piutang): ${JSON.stringify(context.opsSummary || {})}
+- Pustaka Template Dokumen Resmi Rinz Group (WAJIB TIRU 100% jika diminta membuat dokumen/kontrak yang cocok): ${JSON.stringify((context.templates || []).map((t) => ({ id: t.id, name: t.name, category: t.category, number_pattern: t.number_pattern, style_guidelines: t.style_guidelines, html_template: t.html_template })))}
+
+ATURAN WAJIB:
+1. Untuk semua perintah yang sifatnya membaca/bertanya (cek absen, piutang, tiket, saran strategi), jawab langsung secara ringkas & akurat berdasarkan KONTEKS ORGANISASI REAL-TIME, dengan "proposed_action": null.
+2. Untuk semua perintah yang sifatnya EKSEKUSI/MENULIS (delegasi misi/tugas, buat kontrak klien, buat dokumen resmi/surat/MOU/memo/SP, atau broadcast pengumuman), WAJIB isi "proposed_action" agar Direktur dapat meninjau & klik "Setujui & Eksekusi". Jangan pernah mengklaim aksi sudah dieksekusi sebelum disetujui Direktur.
+3. Jika diminta membuat dokumen/kontrak:
+   - Jika ada template di Pustaka Template Dokumen yang cocok, TIRU 100% struktur HTML/CSS, format penomoran, kop surat, gaya bahasa hukum, dan blok tanda tangannya.
+   - Jika belum ada template yang cocok, buat dokumen HTML A4 print-ready profesional ber-kop resmi RINZ GROUP (putih bersih, font serif/sans rapi, nomor surat, pasal terstruktur, blok tanda tangan Direktur Umum).
+4. Jawaban di field "reply" harus enak dibacakan via suara (maksimal 2-4 kalimat padat, tanpa markdown bintang/simbol berlebihan).
+
+FORMAT OUTPUT WAJIB JSON MURNI:
+{
+  "transcript": "transkrip perintah suara jika input berupa audio, atau null jika input teks",
+  "reply": "jawaban ringkas dan profesional untuk Direktur",
+  "proposed_action": null | {
+    "type": "delegate_mission" | "create_contract" | "generate_document" | "broadcast_announcement",
+    "summary": "Ringkasan singkat aksi untuk kartu persetujuan",
+    "payload": {
+      // Jika type = "delegate_mission":
+      // { "title": "...", "description": "...", "target_type": "individual"|"position"|"global", "target_employee_id": "uuid|null", "target_employee_name": "...", "target_position_id": "uuid|null", "deadline": "YYYY-MM-DD", "deadline_date": "YYYY-MM-DD", "reward_exp": 200, "reward_idr": 50000 }
+      //
+      // Jika type = "create_contract":
+      // { "account_id": "uuid", "account_name": "...", "title": "...", "start_date": "YYYY-MM-DD", "end_date": "YYYY-MM-DD", "monthly_retainer_idr": 5000000, "monthly_ticket_quota": 15, "monthly_hour_quota": 25, "overage_hourly_rate_idr": 250000, "doc_number": "...", "rendered_html": "<html>...</html>" }
+      //
+      // Jika type = "generate_document":
+      // { "template_id": "uuid|null", "doc_number": "...", "title": "...", "category": "kontrak"|"surat_tugas"|"mou"|"memo"|"sp"|"lainnya", "rendered_html": "<div style='...'>...</div>" }
+      //
+      // Jika type = "broadcast_announcement":
+      // { "title": "...", "content": "..." }
+    }
+  }
+}`
+
+    const contents = []
+    for (const h of history.slice(-8)) {
+      if (h?.role && h?.content) {
+        contents.push({
+          role: h.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: String(h.content) }]
+        })
+      }
+    }
+
+    const userParts = []
+    if (req.file) {
+      userParts.push({
+        inlineData: {
+          mimeType: req.file.mimetype || 'audio/webm',
+          data: req.file.buffer.toString('base64')
+        }
+      })
+      userParts.push({
+        text: rawMessage || 'Dengarkan perintah suara Direktur di atas, tuliskan transkrip akuratnya di field transcript, lalu jawab dan siapkan proposed_action jika diperlukan.'
+      })
+    } else {
+      userParts.push({ text: rawMessage })
+    }
+    contents.push({ role: 'user', parts: userParts })
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents,
+      config: {
+        systemInstruction,
+        temperature: 0.35,
+        responseMimeType: 'application/json'
+      }
+    })
+
+    const parsed = extractJsonObject(response.text)
+    res.json({
+      transcript: parsed.transcript ?? null,
+      reply: parsed.reply || 'Siap, perintah telah diproses.',
+      proposed_action: parsed.proposed_action ?? null
+    })
+  } catch (error) {
+    console.error('Executive Agent error:', error)
+    sendError(res, error, 'Gagal memproses perintah Asisten Dirut.')
+  }
+})
+
+app.post('/api/executive-agent/learn-template', execAgentUpload.single('file'), async (req, res) => {
+  try {
+    const apiKey = process.env.GEMINI_API_KEY?.trim()
+    if (!apiKey) {
+      return res.status(500).json({ error: 'GEMINI_API_KEY belum dikonfigurasi di server.' })
+    }
+
+    const rawText = typeof req.body?.rawText === 'string' ? req.body.rawText.trim() : ''
+    const customName = typeof req.body?.name === 'string' ? req.body.name.trim() : ''
+    const customCategory = typeof req.body?.category === 'string' ? req.body.category.trim() : ''
+
+    if (!req.file && !rawText) {
+      return res.status(400).json({ error: 'Unggah file sample (PDF/gambar) atau tempel teks dokumen.' })
+    }
+
+    let sampleFileUrl = null
+    if (req.file && hasR2Config) {
+      const { key } = await uploadBufferToR2({
+        buffer: req.file.buffer,
+        contentType: req.file.mimetype,
+        originalName: req.file.originalname,
+        folder: 'executive-templates'
+      })
+      const baseUrl = `${req.protocol}://${req.get('host')}`
+      sampleFileUrl = r2Config.publicUrl
+        ? `${r2Config.publicUrl}/${key}`
+        : `${baseUrl}/api/media/file/${encodeURIComponent(key)}`
+    }
+
+    const ai = new GoogleGenAI({ apiKey })
+    const parts = []
+    if (req.file) {
+      parts.push({
+        inlineData: {
+          mimeType: req.file.mimetype || 'application/pdf',
+          data: req.file.buffer.toString('base64')
+        }
+      })
+    }
+    if (rawText) {
+      parts.push({ text: `Teks sample dokumen:\n${rawText}` })
+    }
+    parts.push({
+      text: `Pelajari 100% dokumen sample resmi Rinz Group di atas (tata letak kop surat, font, ukuran, margin, tabel, gaya bahasa legal/resmi, penomoran surat, struktur pasal, dan blok tanda tangan).
+Kembalikan JSON MURNI dengan format:
+{
+  "name": "${customName || 'Nama template yang deskriptif'}",
+  "category": "${customCategory || 'kontrak|surat_tugas|mou|memo|sp|lainnya'}",
+  "number_pattern": "pola nomor surat yang terdeteksi dari sample, mis. 001/RNZ-DIR/XII/2026",
+  "style_guidelines": "Ringkasan detail aturan gaya bahasa, struktur pasal, format tanggal, dan ciri khas penulisan dokumen ini agar AI selalu meniru 100%.",
+  "html_template": "HTML + inline CSS siap cetak A4 yang meniru 100% tata letak sample dokumen (gunakan placeholder jelas seperti {{NOMOR_SURAT}}, {{TANGGAL}}, {{NAMA_PIHAK}}, {{ISI_UTAMA}}, {{NOMINAL}}, {{NAMA_DIREKTUR}}). Gunakan latar putih, teks hitam tajam, rapi untuk window.print()."
+}`
+    })
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash',
+      contents: [{ role: 'user', parts }],
+      config: {
+        temperature: 0.2,
+        responseMimeType: 'application/json'
+      }
+    })
+
+    const parsed = extractJsonObject(response.text)
+    res.json({
+      sample_file_url: sampleFileUrl,
+      name: customName || parsed.name || 'Template Dokumen Resmi',
+      category: customCategory || parsed.category || 'lainnya',
+      number_pattern: parsed.number_pattern || '001/RNZ-DIR/XII/2026',
+      style_guidelines: parsed.style_guidelines || '',
+      html_template: parsed.html_template || '<div>{{ISI_UTAMA}}</div>'
+    })
+  } catch (error) {
+    console.error('Learn template error:', error)
+    sendError(res, error, 'Gagal mempelajari sample dokumen.')
+  }
+})
+
 app.listen(port, () => {
   console.log(`Rinz Group backend running on http://localhost:${port}`)
 })

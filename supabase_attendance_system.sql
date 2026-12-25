@@ -3,6 +3,21 @@
 -- Aman dijalankan berulang kali (idempotent).
 -- ============================================================================
 
+-- 0. Pastikan helper role tersedia (self-contained)
+CREATE OR REPLACE FUNCTION public.is_holding_admin()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.employee_profiles ep
+    WHERE ep.id = auth.uid()
+      AND ep.app_role = 'holding_admin'
+  );
+$$;
+
 -- 1. Pengaturan Jadwal & Jam Kerja (Diatur oleh Dirut / Pemegang Saham Mayoritas)
 CREATE TABLE IF NOT EXISTS public.work_schedules (
   id text PRIMARY KEY DEFAULT 'default',

@@ -32,6 +32,7 @@ const TicketsPage = lazy(() => import('./TicketsPage').then((m) => ({ default: m
 const TicketDetailPage = lazy(() => import('./TicketDetailPage').then((m) => ({ default: m.TicketDetailPage })))
 const ErpBillingPage = lazy(() => import('./ErpBillingPage').then((m) => ({ default: m.ErpBillingPage })))
 const BoardRoomPage = lazy(() => import('./BoardRoomPage').then((m) => ({ default: m.BoardRoomPage })))
+const ExecutiveAgentPage = lazy(() => import('./ExecutiveAgentPage').then((m) => ({ default: m.ExecutiveAgentPage })))
 const ClientPortalPage = lazy(() => import('../portal/ClientPortalPage').then((m) => ({ default: m.ClientPortalPage })))
 const DownloadAppPage = lazy(() => import('../DownloadAppPage').then((m) => ({ default: m.DownloadAppPage })))
 
@@ -51,6 +52,7 @@ export function MemberPanelApp() {
               <Route path="/tickets/:id" element={<TicketDetailPage />} />
               <Route path="/billing" element={<ErpBillingPage />} />
               <Route path="/board" element={<BoardRoomPage />} />
+              <Route path="/executive-ai" element={<ExecutiveAgentPage />} />
               <Route path="/calendar" element={<CalendarPage />} />
               <Route path="/guides" element={<GuidesPage />} />
               <Route path="/missions" element={<MissionsPage />} />
