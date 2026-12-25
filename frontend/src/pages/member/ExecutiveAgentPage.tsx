@@ -193,6 +193,8 @@ export function ExecutiveAgentPage() {
   const audioChunksRef = useRef<Blob[]>([])
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null)
   const audioUrlRef = useRef<string | null>(null)
+  const ttsAbortRef = useRef<AbortController | null>(null)
+  const ttsRequestIdRef = useRef(0)
   const chatEndRef = useRef<HTMLDivElement>(null)
 
   // Template learning state
@@ -439,8 +441,14 @@ export function ExecutiveAgentPage() {
   }, [profile?.id])
 
   const stopAudio = () => {
+    ttsRequestIdRef.current += 1
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort()
+      ttsAbortRef.current = null
+    }
     if (audioPlayerRef.current) {
       audioPlayerRef.current.pause()
+      audioPlayerRef.current.currentTime = 0
       audioPlayerRef.current = null
     }
     if (audioUrlRef.current) {
@@ -457,14 +465,19 @@ export function ExecutiveAgentPage() {
   const speakText = async (text: string) => {
     if (!ttsEnabled || !text.trim()) return
     stopAudio()
+    const myRequestId = ttsRequestIdRef.current
+    const controller = new AbortController()
+    ttsAbortRef.current = controller
     try {
       const res = await fetch(`${resolveApiBase()}/executive-agent/tts`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text }),
+        signal: controller.signal,
       })
       if (!res.ok) throw new Error(`TTS HTTP ${res.status}`)
       const blob = await res.blob()
+      if (myRequestId !== ttsRequestIdRef.current) return
       const url = URL.createObjectURL(blob)
       audioUrlRef.current = url
       const audio = new Audio(url)
@@ -475,9 +488,12 @@ export function ExecutiveAgentPage() {
           audioUrlRef.current = null
         }
       }
-      await audio.play()
-    } catch {
-      // Fallback to browser id-ID voice if network TTS fails
+      await audio.play().catch(() => {
+        // Ignore browser autoplay block; never double-play with speechSynthesis
+      })
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || myRequestId !== ttsRequestIdRef.current) return
+      // Only fallback to browser voice if network TTS genuinely failed
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
       try {
         const utter = new SpeechSynthesisUtterance(text)
@@ -486,7 +502,7 @@ export function ExecutiveAgentPage() {
           .find((v) => v.lang.toLowerCase().startsWith('id'))
         if (idVoice) utter.voice = idVoice
         utter.lang = 'id-ID'
-        utter.rate = 1.02
+        utter.rate = 1.05
         window.speechSynthesis.speak(utter)
       } catch {
         // Ignore unsupported speechSynthesis
@@ -636,6 +652,7 @@ export function ExecutiveAgentPage() {
   }
 
   const toggleRecording = async () => {
+    stopAudio()
     if (isRecording) {
       mediaRecorderRef.current?.stop()
       setIsRecording(false)

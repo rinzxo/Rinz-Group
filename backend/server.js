@@ -4,7 +4,6 @@ import express from 'express'
 import multer from 'multer'
 import webpush from 'web-push'
 import { GoogleGenAI } from '@google/genai'
-import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts'
 import { parseJagoPdfBuffer } from './services/jagoPdfParser.js'
 import { cloudinaryConfig, createCloudinarySignature, getCloudinaryPublicConfig, hasCloudinaryConfig } from './cloudinary.js'
 import { hasFirebaseConfig, messaging, missingFirebaseEnv } from './firebase.js'
@@ -1372,36 +1371,87 @@ function splitTtsChunks(text, maxLen = 175) {
   return chunks.slice(0, 8)
 }
 
+function pcm16ToWavBuffer(pcmBuf, sampleRate = 24000, numChannels = 1, bitsPerSample = 16) {
+  const header = Buffer.alloc(44)
+  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8
+  const blockAlign = (numChannels * bitsPerSample) / 8
+  header.write('RIFF', 0)
+  header.writeUInt32LE(36 + pcmBuf.length, 4)
+  header.write('WAVE', 8)
+  header.write('fmt ', 12)
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20) // PCM
+  header.writeUInt16LE(numChannels, 22)
+  header.writeUInt32LE(sampleRate, 24)
+  header.writeUInt32LE(byteRate, 28)
+  header.writeUInt16LE(blockAlign, 32)
+  header.writeUInt16LE(bitsPerSample, 34)
+  header.write('data', 36)
+  header.writeUInt32LE(pcmBuf.length, 40)
+  return Buffer.concat([header, pcmBuf])
+}
+
 app.post('/api/executive-agent/tts', async (req, res) => {
   try {
     const cleaned = String(req.body?.text || '')
       .replace(/[*_`#>-]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, 1200)
+      .slice(0, 900)
     if (!cleaned) {
       return res.status(400).json({ error: 'Teks suara kosong.' })
     }
 
-    // Primary: Microsoft Edge Neural Indonesian Voice (id-ID-ArdiNeural, natural pace & intonation)
-    try {
-      const tts = new MsEdgeTTS()
-      await tts.setMetadata('id-ID-ArdiNeural', OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3)
-      const { audioStream } = tts.toStream(cleaned, { rate: '+6%' })
-      const chunks = []
-      await new Promise((resolve, reject) => {
-        audioStream.on('data', (d) => chunks.push(d))
-        audioStream.on('end', resolve)
-        audioStream.on('error', reject)
-      })
-      const audioBuf = Buffer.concat(chunks)
-      if (audioBuf.length > 0) {
-        res.setHeader('Content-Type', 'audio/mpeg')
-        res.setHeader('Cache-Control', 'no-store')
-        return res.send(audioBuf)
+    // Primary: Gemini 2.5 Native Studio TTS (natural expressive Indonesian via Interactions API)
+    const apiKey = String(process.env.GEMINI_API_KEY || '').trim()
+    if (apiKey.startsWith('AQ.')) {
+      try {
+        const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            model: 'gemini-2.5-flash-preview-tts',
+            input: cleaned,
+            response_modalities: ['audio'],
+          }),
+          signal: AbortSignal.timeout(15000),
+        })
+        if (resp.ok) {
+          const data = await resp.json()
+          let audioItem = null
+          for (const step of data?.steps || []) {
+            for (const item of step?.content || []) {
+              if (item?.type === 'audio' && item?.data) {
+                audioItem = item
+                break
+              }
+            }
+            if (audioItem) break
+          }
+          if (audioItem?.data) {
+            const rawBuf = Buffer.from(audioItem.data, 'base64')
+            const mime = String(audioItem.mime_type || '')
+            if (mime.includes('L16') || mime.includes('pcm')) {
+              const rateMatch = mime.match(/rate=(\d+)/i)
+              const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000
+              const wavBuf = pcm16ToWavBuffer(rawBuf, sampleRate)
+              res.setHeader('Content-Type', 'audio/wav')
+              res.setHeader('X-TTS-Engine', 'gemini-native')
+              res.setHeader('Cache-Control', 'no-store')
+              return res.send(wavBuf)
+            }
+            res.setHeader('Content-Type', mime || 'audio/mpeg')
+            res.setHeader('X-TTS-Engine', 'gemini-native')
+            res.setHeader('Cache-Control', 'no-store')
+            return res.send(rawBuf)
+          }
+        }
+      } catch (gemErr) {
+        console.warn('Gemini Native TTS fallback to Google TTS:', gemErr?.message || gemErr)
       }
-    } catch (edgeErr) {
-      console.warn('Edge Neural TTS fallback to Google TTS:', edgeErr?.message || edgeErr)
     }
 
     // Fallback: Google Indonesian TTS
@@ -1417,6 +1467,7 @@ app.post('/api/executive-agent/tts', async (req, res) => {
       buffers.push(Buffer.from(await r.arrayBuffer()))
     }
     res.setHeader('Content-Type', 'audio/mpeg')
+    res.setHeader('X-TTS-Engine', 'google-fallback')
     res.setHeader('Cache-Control', 'no-store')
     res.send(Buffer.concat(buffers))
   } catch (error) {
