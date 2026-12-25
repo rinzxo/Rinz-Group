@@ -656,7 +656,7 @@ export function AdminTreasuryPage() {
 
             <div className="grid gap-6 lg:grid-cols-12">
               {/* MANUAL INPUT FORM */}
-              <div className="rounded-[24px] border border-[#0B0B0D]/8 bg-white p-6 lg:col-span-4">
+              <div className="min-w-0 rounded-[24px] border border-[#0B0B0D]/8 bg-white p-6 lg:col-span-4">
                 <h2 className="mb-5 text-base font-bold text-[#0B0B0D]">
                   Catat Transaksi Manual
                 </h2>
@@ -774,7 +774,7 @@ export function AdminTreasuryPage() {
               </div>
 
               {/* MUTATIONS TABLE */}
-              <div className="rounded-[24px] border border-[#0B0B0D]/8 bg-white p-6 lg:col-span-8">
+              <div className="min-w-0 rounded-[24px] border border-[#0B0B0D]/8 bg-white p-6 lg:col-span-8">
                 <h2 className="mb-5 text-base font-bold text-[#0B0B0D]">
                   Riwayat Mutasi Terpusat
                 </h2>

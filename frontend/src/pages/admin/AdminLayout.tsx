@@ -159,7 +159,7 @@ export function AdminLayout() {
 
       {/* BODY: COMPACT ICON RAIL + MAIN WORKSPACE */}
       <div className="flex flex-1 min-h-0">
-        <aside className="hidden w-16 shrink-0 flex-col items-center justify-between border-r border-[#0B0B0D]/10 bg-white py-4 md:flex">
+        <aside className="sticky top-16 hidden h-[calc(100vh-4rem)] w-16 shrink-0 flex-col items-center justify-between border-r border-[#0B0B0D]/10 bg-white py-4 md:flex">
           <nav aria-label="Pintasan Admin" className="flex flex-col items-center gap-1.5">
             {allItems.map((item) => (
               <NavLink
@@ -259,7 +259,7 @@ export function AdminLayout() {
         </AnimatePresence>
 
         {/* Main Content Canvas */}
-        <main className="min-w-0 flex-1 overflow-y-auto p-4 pb-28 sm:p-6 sm:pb-28 lg:p-8 lg:pb-8">
+        <main className="min-w-0 flex-1 overflow-x-clip p-4 pb-28 sm:p-6 sm:pb-28 lg:p-8 lg:pb-8">
           <AnimatePresence mode="wait">
             <motion.div
               key={location.pathname}
