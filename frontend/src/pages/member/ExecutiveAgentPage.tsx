@@ -180,6 +180,8 @@ export function ExecutiveAgentPage() {
   const [ttsEnabled, setTtsEnabled] = useState(true)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const audioChunksRef = useRef<Blob[]>([])
+  const audioPlayerRef = useRef<HTMLAudioElement | null>(null)
+  const audioUrlRef = useRef<string | null>(null)
   const chatEndRef = useRef<HTMLDivElement>(null)
 
   // Template learning state
@@ -306,16 +308,59 @@ export function ExecutiveAgentPage() {
     }
   }, [profile?.id])
 
-  const speakText = (text: string) => {
-    if (!ttsEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return
-    try {
+  const stopAudio = () => {
+    if (audioPlayerRef.current) {
+      audioPlayerRef.current.pause()
+      audioPlayerRef.current = null
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current)
+      audioUrlRef.current = null
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel()
-      const utter = new SpeechSynthesisUtterance(text)
-      utter.lang = 'id-ID'
-      utter.rate = 1.04
-      window.speechSynthesis.speak(utter)
+    }
+  }
+
+  useEffect(() => () => stopAudio(), [])
+
+  const speakText = async (text: string) => {
+    if (!ttsEnabled || !text.trim()) return
+    stopAudio()
+    try {
+      const res = await fetch(`${resolveApiBase()}/executive-agent/tts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      })
+      if (!res.ok) throw new Error(`TTS HTTP ${res.status}`)
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      audioUrlRef.current = url
+      const audio = new Audio(url)
+      audioPlayerRef.current = audio
+      audio.onended = () => {
+        if (audioUrlRef.current === url) {
+          URL.revokeObjectURL(url)
+          audioUrlRef.current = null
+        }
+      }
+      await audio.play()
     } catch {
-      // Ignore TTS errors on unsupported devices
+      // Fallback to browser id-ID voice if network TTS fails
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
+      try {
+        const utter = new SpeechSynthesisUtterance(text)
+        const idVoice = window.speechSynthesis
+          .getVoices()
+          .find((v) => v.lang.toLowerCase().startsWith('id'))
+        if (idVoice) utter.voice = idVoice
+        utter.lang = 'id-ID'
+        utter.rate = 1.02
+        window.speechSynthesis.speak(utter)
+      } catch {
+        // Ignore unsupported speechSynthesis
+      }
     }
   }
 
@@ -775,9 +820,10 @@ export function ExecutiveAgentPage() {
           placeholder={
             isRecording
               ? 'Mendengarkan perintah suara... klik tombol merah untuk kirim.'
-              : 'Minta Asisten Dirut...'
+              : 'Tanya atau kasih arahan ke Rinz AI...'
           }
-          className="h-10 min-w-0 flex-1 bg-transparent px-1 text-sm text-[#0B0B0D] placeholder:text-[#4B4B52]/75 focus:outline-none"
+          style={{ outline: 'none', boxShadow: 'none', border: 'none' }}
+          className="h-10 min-w-0 flex-1 !border-0 bg-transparent px-1 text-sm text-[#0B0B0D] placeholder:text-[#4B4B52]/75 !outline-none !ring-0 !shadow-none focus:!border-0 focus:!outline-none focus:!ring-0"
         />
 
         <button
@@ -1040,7 +1086,7 @@ export function ExecutiveAgentPage() {
             <button
               type="button"
               onClick={() => {
-                if (ttsEnabled && 'speechSynthesis' in window) window.speechSynthesis.cancel()
+                if (ttsEnabled) stopAudio()
                 setTtsEnabled((v) => !v)
               }}
               className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors ${

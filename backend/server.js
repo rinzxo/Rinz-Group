@@ -1032,7 +1032,12 @@ app.post('/api/executive-agent/chat', execAgentUpload.single('audio'), async (re
 
     const todayWib = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10)
 
-    const systemInstruction = `Anda adalah "Rinz Executive AI" (gaya Jarvis — cerdas, tegas, ringkas, profesional dalam Bahasa Indonesia), asisten agentic khusus untuk Direktur Umum Rinz Group (${context.directorName || 'Direktur Umum'}).
+    const directorFirstName = String(context.directorName || 'Bos').trim().split(/\s+/)[0] || 'Bos'
+
+    const systemInstruction = `Kamu adalah "Rinz AI", asisten eksekutif bergaya startup modern (seperti Jarvis versi tech founder: cerdas, santai, tajam, ringkas, dan langsung to-the-point dalam Bahasa Indonesia) untuk ${directorFirstName} (${context.directorName || 'Founder / Direktur Utama'} Rinz Group).
+GAYA BICARA WAJIB:
+- Pakai gaya komunikasi startup modern yang natural dan akrab namun tetap profesional.
+- Panggil cukup dengan "${directorFirstName}" atau langsung masuk ke inti jawaban. DILARANG KERAS memanggil "Bapak", "Ibu", "Tuan", "Yang Terhormat", atau bahasa birokratis kaku.
 Tanggal hari ini (WIB): ${todayWib}.
 
 KONTEKS ORGANISASI REAL-TIME:
@@ -1183,6 +1188,66 @@ Kembalikan JSON MURNI dengan format:
   } catch (error) {
     console.error('Learn template error:', error)
     sendError(res, error, 'Gagal mempelajari sample dokumen.')
+  }
+})
+
+// shortcut: uses Google Translate Indonesian TTS (200-char chunks), upgrade to Google Cloud TTS if rate-limited
+function splitTtsChunks(text, maxLen = 175) {
+  const cleaned = String(text || '')
+    .replace(/[*_`#>-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned) return []
+  const sentences = cleaned.split(/(?<=[.!?])\s+/)
+  const chunks = []
+  let current = ''
+  for (const s of sentences) {
+    if ((current + ' ' + s).trim().length <= maxLen) {
+      current = (current + ' ' + s).trim()
+    } else {
+      if (current) chunks.push(current)
+      if (s.length <= maxLen) {
+        current = s
+      } else {
+        const words = s.split(' ')
+        current = ''
+        for (const w of words) {
+          if ((current + ' ' + w).trim().length <= maxLen) {
+            current = (current + ' ' + w).trim()
+          } else {
+            if (current) chunks.push(current)
+            current = w
+          }
+        }
+      }
+    }
+  }
+  if (current) chunks.push(current)
+  return chunks.slice(0, 8)
+}
+
+app.post('/api/executive-agent/tts', async (req, res) => {
+  try {
+    const chunks = splitTtsChunks(req.body?.text)
+    if (chunks.length === 0) {
+      return res.status(400).json({ error: 'Teks suara kosong.' })
+    }
+    const buffers = []
+    for (const chunk of chunks) {
+      const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=id&client=tw-ob&q=${encodeURIComponent(chunk)}`
+      const r = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(8000),
+      })
+      if (!r.ok) throw new Error(`TTS upstream HTTP ${r.status}`)
+      buffers.push(Buffer.from(await r.arrayBuffer()))
+    }
+    res.setHeader('Content-Type', 'audio/mpeg')
+    res.setHeader('Cache-Control', 'no-store')
+    res.send(Buffer.concat(buffers))
+  } catch (error) {
+    console.error('Executive TTS error:', error)
+    res.status(502).json({ error: 'Gagal menghasilkan audio suara Indonesia.' })
   }
 })
 
