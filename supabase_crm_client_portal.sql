@@ -24,21 +24,16 @@ CREATE POLICY "service_catalog_crm_manage" ON public.service_catalog
     OR public.is_majority_director()
   );
 
+DROP POLICY IF EXISTS "accounts_crm_all" ON public.accounts;
 DROP POLICY IF EXISTS "accounts_crm_update" ON public.accounts;
-CREATE POLICY "accounts_crm_update" ON public.accounts
-  FOR UPDATE USING (
-    public.current_app_role() IN ('holding_admin', 'marketing_sales')
+DROP POLICY IF EXISTS "accounts_crm_delete" ON public.accounts;
+CREATE POLICY "accounts_crm_all" ON public.accounts
+  FOR ALL USING (
+    public.current_app_role() IN ('holding_admin', 'marketing_sales', 'finance')
     OR public.is_majority_director()
   )
   WITH CHECK (
-    public.current_app_role() IN ('holding_admin', 'marketing_sales')
-    OR public.is_majority_director()
-  );
-
-DROP POLICY IF EXISTS "accounts_crm_delete" ON public.accounts;
-CREATE POLICY "accounts_crm_delete" ON public.accounts
-  FOR DELETE USING (
-    public.current_app_role() IN ('holding_admin', 'marketing_sales')
+    public.current_app_role() IN ('holding_admin', 'marketing_sales', 'finance')
     OR public.is_majority_director()
   );
 
