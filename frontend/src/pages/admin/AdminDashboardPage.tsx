@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { X } from '@phosphor-icons/react'
+import { ArrowSquareOut, Receipt, X } from '@phosphor-icons/react'
 import { supabase } from '../../services/supabase'
 import { VerifiedBadge } from '../../components/VerifiedBadge'
 import type { AppRole, JobPosition } from '../../types/member'
@@ -33,6 +33,19 @@ type Employee = {
   payment_channels?: { name: string }
 }
 
+type EmployeePayslip = {
+  id: string
+  position_title: string
+  base_salary_idr: number
+  incentive_idr: number
+  deduction_idr: number
+  net_pay_idr: number
+  status: 'pending' | 'paid'
+  paid_at?: string | null
+  proof_url?: string | null
+  payroll_runs?: { period_month: string } | { period_month: string }[] | null
+}
+
 export function AdminDashboardPage() {
   const { showAlert } = useUI()
   const [employees, setEmployees] = useState<Employee[]>([])
@@ -42,6 +55,8 @@ export function AdminDashboardPage() {
   const [searchTerm, setSearchTerm] = useState('')
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null)
   const [employeeStats, setEmployeeStats] = useState<any>(null)
+  const [employeePayslips, setEmployeePayslips] = useState<EmployeePayslip[]>([])
+  const [isLoadingPayslips, setIsLoadingPayslips] = useState(false)
   const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({})
   const [equityMap, setEquityMap] = useState<Record<string, { id?: string; share_pct: number }>>({})
   const [editSharePct, setEditSharePct] = useState('')
@@ -96,9 +111,24 @@ export function AdminDashboardPage() {
   const handleViewProfile = async (emp: Employee) => {
     setSelectedEmployee(emp)
     setEmployeeStats(null)
+    setEmployeePayslips([])
+    setIsLoadingPayslips(true)
     setEditSharePct(String(equityMap[emp.id]?.share_pct ?? 0))
-    const { data } = await supabase.rpc('get_employee_stats', { p_emp_id: emp.id })
-    if (data) setEmployeeStats(data)
+    const [statsRes, slipsRes] = await Promise.all([
+      supabase.rpc('get_employee_stats', { p_emp_id: emp.id }),
+      supabase
+        .from('payroll_items')
+        .select(
+          'id, position_title, base_salary_idr, incentive_idr, deduction_idr, net_pay_idr, status, paid_at, proof_url, payroll_runs(period_month)'
+        )
+        .eq('employee_id', emp.id)
+        .order('created_at', { ascending: false }),
+    ])
+    if (statsRes.data) setEmployeeStats(statsRes.data)
+    if (!slipsRes.error && slipsRes.data) {
+      setEmployeePayslips(slipsRes.data as unknown as EmployeePayslip[])
+    }
+    setIsLoadingPayslips(false)
   }
 
   const handleSaveShare = async (e: React.FormEvent) => {
@@ -517,11 +547,26 @@ export function AdminDashboardPage() {
                 </div>
                 <div className="rounded-lg border border-[#0B0B0D]/10 bg-[#F6F6F5] p-3.5">
                   <span className="text-[11px] font-semibold text-[#4B4B52]">Total Ditarik</span>
-                  <p className="mt-1 text-base font-bold text-[#0B0B0D]">
-                    {employeeStats
-                      ? `Rp ${Number(employeeStats.total_withdrawn_rvc || 0).toLocaleString('id-ID')}`
-                      : '...'}
-                  </p>
+                  {(() => {
+                    const paidPayroll = employeePayslips
+                      .filter((s) => s.status === 'paid')
+                      .reduce((sum, s) => sum + Number(s.net_pay_idr || 0), 0)
+                    const totalDrawn = Number(employeeStats?.total_withdrawn_rvc || 0) + paidPayroll
+                    return (
+                      <>
+                        <p className="mt-1 text-base font-bold text-[#0B0B0D]">
+                          {employeeStats !== null || !isLoadingPayslips
+                            ? `Rp ${totalDrawn.toLocaleString('id-ID')}`
+                            : '...'}
+                        </p>
+                        {paidPayroll > 0 && (
+                          <p className="mt-0.5 text-[10px] text-[#4B4B52]">
+                            Payroll: Rp {paidPayroll.toLocaleString('id-ID')}
+                          </p>
+                        )}
+                      </>
+                    )
+                  })()}
                 </div>
               </div>
 
@@ -551,6 +596,84 @@ export function AdminDashboardPage() {
                     {selectedEmployee.payment_account || '-'}
                   </p>
                 </div>
+              </div>
+
+              {/* RIWAYAT SLIP GAJI (PAYROLL BULANAN) */}
+              <div className="rounded-lg border border-[#0B0B0D]/12 bg-white p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Receipt size={16} weight="bold" className="text-[#0B0B0D]" aria-hidden="true" />
+                    <h3 className="text-xs font-bold text-[#0B0B0D]">Riwayat Slip Gaji (Payroll Bulanan)</h3>
+                  </div>
+                  <span className="text-[11px] font-semibold text-[#4B4B52]">
+                    {employeePayslips.length} slip
+                  </span>
+                </div>
+
+                {isLoadingPayslips ? (
+                  <p className="mt-3 text-xs text-[#4B4B52]">Memuat slip gaji...</p>
+                ) : employeePayslips.length === 0 ? (
+                  <p className="mt-3 rounded-lg bg-[#F6F6F5] px-3 py-2.5 text-xs text-[#4B4B52]">
+                    Belum ada catatan slip gaji payroll untuk karyawan ini.
+                  </p>
+                ) : (
+                  <div className="mt-3 divide-y divide-[#0B0B0D]/8 rounded-lg border border-[#0B0B0D]/10">
+                    {employeePayslips.map((slip) => {
+                      const period = Array.isArray(slip.payroll_runs)
+                        ? slip.payroll_runs[0]?.period_month || '-'
+                        : slip.payroll_runs?.period_month || '-'
+                      return (
+                        <div
+                          key={slip.id}
+                          className="flex flex-col justify-between gap-2 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center"
+                        >
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-[#0B0B0D]">Periode {period}</span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                  slip.status === 'paid'
+                                    ? 'bg-[#0B0B0D] text-white'
+                                    : 'bg-[#F6F6F5] text-[#4B4B52]'
+                                }`}
+                              >
+                                {slip.status === 'paid' ? 'Lunas' : 'Pending'}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-[#4B4B52]">
+                              Pokok Rp {Number(slip.base_salary_idr || 0).toLocaleString('id-ID')}
+                              {Number(slip.incentive_idr || 0) > 0 &&
+                                ` + Insentif Rp ${Number(slip.incentive_idr).toLocaleString('id-ID')}`}
+                              {Number(slip.deduction_idr || 0) > 0 &&
+                                ` - Potongan Rp ${Number(slip.deduction_idr).toLocaleString('id-ID')}`}
+                            </p>
+                            {slip.paid_at && (
+                              <p className="text-[10px] text-[#4B4B52]">
+                                Dibayar {new Date(slip.paid_at).toLocaleDateString('id-ID')}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-3 sm:text-right">
+                            <span className="font-bold tabular-nums text-[#0B0B0D]">
+                              Rp {Number(slip.net_pay_idr || 0).toLocaleString('id-ID')}
+                            </span>
+                            {slip.proof_url && (
+                              <a
+                                href={slip.proof_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded border border-[#0B0B0D]/15 px-2 py-1 text-[10px] font-semibold text-[#0B0B0D] hover:bg-[#F6F6F5]"
+                              >
+                                Bukti
+                                <ArrowSquareOut size={11} weight="bold" aria-hidden="true" />
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* ROLE AKSES APLIKASI (APP ROLE) */}
