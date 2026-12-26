@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
-import { SignOut } from '@phosphor-icons/react'
+import { FileText, PenNib, SignOut } from '@phosphor-icons/react'
 import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
+import { ContractDocumentView } from '../../components/ContractDocumentView'
 import {
   createValidatedTicket,
   fetchContracts,
@@ -21,6 +22,7 @@ export function ClientPortalPage() {
   const [tickets, setTickets] = useState<Ticket[]>([])
   const [invoices, setInvoices] = useState<Invoice[]>([])
   const [catalog, setCatalog] = useState<ServiceCatalogItem[]>([])
+  const [viewingContract, setViewingContract] = useState<Contract | null>(null)
   const [isLoading, setIsLoading] = useState(true)
 
   const [serviceId, setServiceId] = useState('')
@@ -137,7 +139,7 @@ export function ClientPortalPage() {
                   {activeContract.contract_number} · Berlaku s/d {activeContract.end_date}
                 </p>
               </div>
-              <div className="flex gap-6">
+              <div className="flex flex-wrap items-center gap-5">
                 <div>
                   <p className="text-2xl font-bold">
                     {activeContract.tickets_used}/{activeContract.monthly_ticket_quota}
@@ -150,6 +152,23 @@ export function ClientPortalPage() {
                   </p>
                   <p className="text-[11px] text-white/70">Kuota jam</p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setViewingContract(activeContract)}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-white px-4 text-xs font-bold text-[#0B0B0D] hover:bg-white/90"
+                >
+                  {activeContract.client_signed_at ? (
+                    <>
+                      <FileText size={15} weight="bold" aria-hidden="true" />
+                      Lihat Kontrak (Sudah TTD)
+                    </>
+                  ) : (
+                    <>
+                      <PenNib size={15} weight="bold" aria-hidden="true" />
+                      Baca &amp; Tandatangani Kontrak
+                    </>
+                  )}
+                </button>
               </div>
             </div>
           ) : (
@@ -257,6 +276,19 @@ export function ClientPortalPage() {
           </div>
         </div>
       </main>
+
+      {viewingContract && (
+        <ContractDocumentView
+          contract={viewingContract}
+          clientName={viewingContract.accounts?.name || profile.name}
+          canSign={true}
+          onSigned={(updated) => {
+            setViewingContract(updated)
+            setContracts((prev) => prev.map((c) => (c.id === updated.id ? updated : c)))
+          }}
+          onClose={() => setViewingContract(null)}
+        />
+      )}
     </div>
   )
 }

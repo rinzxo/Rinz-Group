@@ -132,6 +132,7 @@ export async function createContract(payload: {
   monthly_hour_quota: number
   monthly_retainer_idr: number
   overage_hourly_rate_idr: number
+  custom_clauses?: string
   created_by?: string | null
 }): Promise<Contract> {
   const { data, error } = await supabase
@@ -139,6 +140,20 @@ export async function createContract(payload: {
     .insert([payload])
     .select('*, accounts(name, code), sla_policies(name, first_response_minutes, resolution_minutes)')
     .single()
+  if (error) throw error
+  return data as unknown as Contract
+}
+
+export async function signClientContract(params: {
+  contractId: string
+  signerName: string
+  signatureData: string
+}): Promise<Contract> {
+  const { data, error } = await supabase.rpc('sign_client_contract', {
+    p_contract_id: params.contractId,
+    p_signer_name: params.signerName,
+    p_signature_data: params.signatureData,
+  })
   if (error) throw error
   return data as unknown as Contract
 }

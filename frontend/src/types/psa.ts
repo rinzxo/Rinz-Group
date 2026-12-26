@@ -70,6 +70,10 @@ export type Contract = {
   hours_used: number
   monthly_retainer_idr: number
   overage_hourly_rate_idr: number
+  client_signer_name?: string
+  client_signature_url?: string
+  client_signed_at?: string | null
+  custom_clauses?: string
   accounts?: { name: string; code: string } | null
   sla_policies?: { name: string; first_response_minutes: number; resolution_minutes: number } | null
 }

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, Key, PencilSimple, Plus, Trash, X } from '@phosphor-icons/react'
+import { Check, Copy, FileText, Key, PencilSimple, Plus, Trash, X } from '@phosphor-icons/react'
 import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
+import { ContractDocumentView } from '../../components/ContractDocumentView'
 import {
   createAccount,
   createContract,
@@ -96,8 +97,9 @@ export function CrmPage() {
   } | null>(null)
   const [copiedCreds, setCopiedCreds] = useState(false)
 
-  // Contract modal
+  // Contract modal & A4 viewer
   const [isContractModalOpen, setIsContractModalOpen] = useState(false)
+  const [viewingContract, setViewingContract] = useState<Contract | null>(null)
   const [conForm, setConForm] = useState({
     account_id: '',
     contract_number: '',
@@ -110,6 +112,7 @@ export function CrmPage() {
     monthly_hour_quota: 25,
     monthly_retainer_idr: 5000000,
     overage_hourly_rate_idr: 250000,
+    custom_clauses: '',
   })
 
   // Service catalog add/edit modal
@@ -611,6 +614,7 @@ export function CrmPage() {
                   <th className="px-4 py-3">SLA</th>
                   <th className="px-4 py-3">Kuota Tiket / Jam</th>
                   <th className="px-4 py-3 text-right">Retainer / Overage</th>
+                  <th className="px-4 py-3 text-right">Dokumen</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#0B0B0D]/8">
@@ -668,6 +672,19 @@ export function CrmPage() {
                           </>
                         )
                       })()}
+                    </td>
+                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => setViewingContract(c)}
+                        className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#0B0B0D]/15 bg-white px-3 text-[11px] font-bold text-[#0B0B0D] hover:bg-[#0B0B0D] hover:text-white"
+                      >
+                        <FileText size={13} weight="bold" aria-hidden="true" />
+                        Dokumen A4
+                      </button>
+                      <p className="mt-1 text-[10px] font-semibold text-[#4B4B52]">
+                        {c.client_signed_at ? `TTD: ${c.client_signer_name}` : 'Menunggu TTD Klien'}
+                      </p>
                     </td>
                   </tr>
                 ))}
@@ -1070,6 +1087,19 @@ export function CrmPage() {
                   <input id="con-ovr" type="number" min={0} value={conForm.overage_hourly_rate_idr} onChange={(e) => setConForm({ ...conForm, overage_hourly_rate_idr: Number(e.target.value) })} className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm" />
                 </div>
               </div>
+              <div>
+                <label htmlFor="con-clauses" className="mb-1 block font-semibold text-[#27272A]">
+                  Pasal / Ketentuan Tambahan (Opsional)
+                </label>
+                <textarea
+                  id="con-clauses"
+                  rows={3}
+                  value={conForm.custom_clauses}
+                  onChange={(e) => setConForm({ ...conForm, custom_clauses: e.target.value })}
+                  placeholder="Ketentuan khusus yang otomatis tampil di dokumen kontrak resmi klien..."
+                  className="w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] p-3 text-sm focus:bg-white"
+                />
+              </div>
               <div className="flex gap-2 pt-2">
                 <button type="button" onClick={() => setIsContractModalOpen(false)} className="min-h-[42px] flex-1 rounded-lg border border-[#0B0B0D]/20 font-semibold">Batal</button>
                 <button type="submit" disabled={isSaving} className="min-h-[42px] flex-1 rounded-lg bg-[#0B0B0D] font-bold text-white disabled:opacity-45">{isSaving ? 'Menyimpan...' : 'Simpan Kontrak'}</button>
@@ -1077,6 +1107,19 @@ export function CrmPage() {
             </form>
           </div>
         </div>
+      )}
+      {/* VIEWER DOKUMEN KONTRAK RESMI A4 */}
+      {viewingContract && (
+        <ContractDocumentView
+          contract={viewingContract}
+          clientName={viewingContract.accounts?.name || accountById.get(viewingContract.account_id)?.name || 'Klien'}
+          linkedAsset={
+            accountById.get(viewingContract.account_id)?.business_asset_id
+              ? assetById.get(accountById.get(viewingContract.account_id)!.business_asset_id!)
+              : undefined
+          }
+          onClose={() => setViewingContract(null)}
+        />
       )}
     </div>
   )
