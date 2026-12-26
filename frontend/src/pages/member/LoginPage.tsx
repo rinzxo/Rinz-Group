@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Capacitor } from '@capacitor/core'
-import { AndroidLogo } from '@phosphor-icons/react'
+import { AndroidLogo, Eye, EyeSlash } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
 import { supabase } from '../../services/supabase'
 import { useMember } from '../../context/MemberContext'
@@ -22,6 +22,7 @@ export function LoginPage() {
   const [mode, setMode] = useState<AuthMode>('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [confirmPassword, setConfirmPassword] = useState('')
   const [fullName, setFullName] = useState('')
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle')
@@ -109,7 +110,7 @@ export function LoginPage() {
       // Login
       const { data, error } = await supabase.auth.signInWithPassword({
         email: normalizeLoginEmail(email),
-        password,
+        password: password.trim(),
       })
       if (error) throw error
 
@@ -229,7 +230,7 @@ export function LoginPage() {
                 <label htmlFor="login-password" className="text-xs font-semibold text-[#27272A]">
                   {mode === 'recovery' ? 'Password Baru' : 'Password'}
                 </label>
-                {mode === 'login' && (
+                {mode === 'login' && !isClientPortalLogin && (
                   <button
                     type="button"
                     onClick={() => switchMode('forgot')}
@@ -239,15 +240,25 @@ export function LoginPage() {
                   </button>
                 )}
               </div>
-              <input
-                id="login-password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                placeholder={mode === 'recovery' ? 'Minimal 6 karakter' : 'Masukkan password'}
-                className="min-h-[44px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3.5 py-2 text-sm text-[#0B0B0D] placeholder:text-[#4B4B52] focus:border-[#0B0B0D] focus:bg-white"
-              />
+              <div className="relative">
+                <input
+                  id="login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  placeholder={mode === 'recovery' ? 'Minimal 6 karakter' : 'Masukkan password'}
+                  className="min-h-[44px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] py-2 pr-11 pl-3.5 text-sm text-[#0B0B0D] placeholder:text-[#4B4B52] focus:border-[#0B0B0D] focus:bg-white"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                  className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-[#4B4B52] hover:bg-black/5 hover:text-[#0B0B0D]"
+                >
+                  {showPassword ? <EyeSlash size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
             </div>
           )}
 
@@ -285,9 +296,10 @@ export function LoginPage() {
           </button>
         </form>
 
-        <div className="mt-6 text-center text-xs text-[#4B4B52]">
-          {mode === 'login' ? (
-            <p>
+        {!isClientPortalLogin && (
+          <div className="mt-6 text-center text-xs text-[#4B4B52]">
+            {mode === 'login' ? (
+              <p>
               Belum punya akun?{' '}
               <button
                 type="button"
@@ -308,10 +320,11 @@ export function LoginPage() {
                 Kembali ke Login
               </button>
             </p>
-          )}
-        </div>
+            )}
+          </div>
+        )}
 
-        {!Capacitor.isNativePlatform() && (
+        {!isClientPortalLogin && !Capacitor.isNativePlatform() && (
           <div className="mt-5 border-t border-[#0B0B0D]/10 pt-4 text-center">
             <Link
               to="/download"
