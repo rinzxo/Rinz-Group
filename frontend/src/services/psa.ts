@@ -31,6 +31,7 @@ export async function createAccount(payload: {
   industry: string
   status: Account['status']
   billing_email: string
+  portal_email?: string
   pic_name: string
   pic_phone: string
   owner_id?: string | null
@@ -42,6 +43,39 @@ export async function createAccount(payload: {
     .single()
   if (error) throw error
   return data as Account
+}
+
+export async function provisionClientPortalAccount(params: {
+  accountId: string
+  displayEmail: string
+  authEmail: string
+  password: string
+  clientName: string
+}): Promise<{ user_id: string; portal_email: string; auth_email: string }> {
+  const { data, error } = await supabase.rpc('provision_client_portal_account', {
+    p_account_id: params.accountId,
+    p_display_email: params.displayEmail,
+    p_auth_email: params.authEmail,
+    p_password: params.password,
+    p_client_name: params.clientName,
+  })
+  if (error) throw error
+  return data as { user_id: string; portal_email: string; auth_email: string }
+}
+
+export async function deleteClientAccount(accountId: string): Promise<void> {
+  const { error } = await supabase.rpc('delete_client_account', {
+    p_account_id: accountId,
+  })
+  if (error) {
+    // Fallback direct delete if RPC migration not yet run
+    if (error.message.includes('does not exist') || error.code === '42883') {
+      const { error: delErr } = await supabase.from('accounts').delete().eq('id', accountId)
+      if (delErr) throw delErr
+      return
+    }
+    throw error
+  }
 }
 
 export async function fetchSlaPolicies(): Promise<SlaPolicy[]> {
@@ -92,6 +126,43 @@ export async function fetchServiceCatalog(): Promise<ServiceCatalogItem[]> {
     .order('code', { ascending: true })
   if (error) throw error
   return (data || []) as ServiceCatalogItem[]
+}
+
+export async function saveServiceCatalogItem(
+  payload: {
+    code: string
+    name: string
+    description: string
+    category: ServiceCatalogItem['category']
+    default_priority: ServiceCatalogItem['default_priority']
+    standard_rate_idr: number
+    is_covered_by_retainer: boolean
+    is_active: boolean
+  },
+  id?: string
+): Promise<ServiceCatalogItem> {
+  if (id) {
+    const { data, error } = await supabase
+      .from('service_catalog')
+      .update(payload)
+      .eq('id', id)
+      .select('*')
+      .single()
+    if (error) throw error
+    return data as ServiceCatalogItem
+  }
+  const { data, error } = await supabase
+    .from('service_catalog')
+    .insert([payload])
+    .select('*')
+    .single()
+  if (error) throw error
+  return data as ServiceCatalogItem
+}
+
+export async function deleteServiceCatalogItem(id: string): Promise<void> {
+  const { error } = await supabase.from('service_catalog').delete().eq('id', id)
+  if (error) throw error
 }
 
 export async function fetchTickets(): Promise<Ticket[]> {

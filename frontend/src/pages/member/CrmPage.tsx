@@ -1,23 +1,63 @@
 import { useEffect, useState } from 'react'
-import { Plus, X } from '@phosphor-icons/react'
+import { Check, Copy, Key, PencilSimple, Plus, Trash, X } from '@phosphor-icons/react'
 import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
 import {
   createAccount,
   createContract,
+  deleteClientAccount,
+  deleteServiceCatalogItem,
   fetchAccounts,
   fetchContracts,
   fetchServiceCatalog,
   fetchSlaPolicies,
+  provisionClientPortalAccount,
+  saveServiceCatalogItem,
 } from '../../services/psa'
 import { formatIDR } from '../../services/finance'
-import type { Account, Contract, ServiceCatalogItem, SlaPolicy } from '../../types/psa'
+import type {
+  Account,
+  Contract,
+  PriorityLevel,
+  ServiceCatalogItem,
+  ServiceCategory,
+  SlaPolicy,
+} from '../../types/psa'
 
 type CrmTab = 'accounts' | 'contracts' | 'catalog'
 
+function slugifyClientHandle(raw: string): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/\b(pt|cv|ud|tbk|ltd|inc|corp|group)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, '')
+    .trim()
+  return (cleaned || 'klien').slice(0, 24)
+}
+
+function generateClientPassword(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'
+  let out = 'Rinz-'
+  for (let i = 0; i < 6; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)]
+  }
+  return out
+}
+
+const EMPTY_CATALOG_FORM = {
+  code: '',
+  name: '',
+  description: '',
+  category: 'service_request' as ServiceCategory,
+  default_priority: 'medium' as PriorityLevel,
+  standard_rate_idr: 0,
+  is_covered_by_retainer: true,
+  is_active: true,
+}
+
 export function CrmPage() {
   const { profile } = useMember()
-  const { showAlert } = useUI()
+  const { showAlert, showConfirm } = useUI()
 
   const [tab, setTab] = useState<CrmTab>('accounts')
   const [accounts, setAccounts] = useState<Account[]>([])
@@ -27,7 +67,9 @@ export function CrmPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
 
+  // Add client modal + auto-generated @client.rinzgroup credentials
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false)
+  const [portalHandleTouched, setPortalHandleTouched] = useState(false)
   const [accForm, setAccForm] = useState({
     code: '',
     name: '',
@@ -36,8 +78,19 @@ export function CrmPage() {
     billing_email: '',
     pic_name: '',
     pic_phone: '',
+    create_portal_login: true,
+    portal_handle: '',
+    portal_password: generateClientPassword(),
   })
+  const [createdCreds, setCreatedCreds] = useState<{
+    clientName: string
+    portalEmail: string
+    password: string
+    portalUrl: string
+  } | null>(null)
+  const [copiedCreds, setCopiedCreds] = useState(false)
 
+  // Contract modal
   const [isContractModalOpen, setIsContractModalOpen] = useState(false)
   const [conForm, setConForm] = useState({
     account_id: '',
@@ -52,12 +105,19 @@ export function CrmPage() {
     monthly_retainer_idr: 5000000,
     overage_hourly_rate_idr: 250000,
   })
+
+  // Service catalog add/edit modal
+  const [isCatalogModalOpen, setIsCatalogModalOpen] = useState(false)
+  const [editingCatalogId, setEditingCatalogId] = useState<string | null>(null)
+  const [catForm, setCatForm] = useState(EMPTY_CATALOG_FORM)
+
   const [isSaving, setIsSaving] = useState(false)
 
   const canManageCrm =
     !!profile &&
     (profile.appRole === 'holding_admin' ||
-      profile.appRole === 'marketing_sales')
+      profile.appRole === 'marketing_sales' ||
+      (profile.sharePct ?? 0) > 51)
 
   const canManageContracts = canManageCrm || profile?.appRole === 'finance'
 
@@ -70,6 +130,8 @@ export function CrmPage() {
       if (e.key === 'Escape') {
         setIsAccountModalOpen(false)
         setIsContractModalOpen(false)
+        setIsCatalogModalOpen(false)
+        setCreatedCreds(null)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -107,32 +169,108 @@ export function CrmPage() {
     }
   }
 
+  const openNewAccountModal = () => {
+    setPortalHandleTouched(false)
+    setAccForm({
+      code: '',
+      name: '',
+      industry: '',
+      status: 'active',
+      billing_email: '',
+      pic_name: '',
+      pic_phone: '',
+      create_portal_login: true,
+      portal_handle: '',
+      portal_password: generateClientPassword(),
+    })
+    setIsAccountModalOpen(true)
+  }
+
   const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!accForm.name.trim() || !accForm.code.trim()) return
+    const handle = slugifyClientHandle(accForm.portal_handle || accForm.name)
+    const displayEmail = `${handle}@client.rinzgroup`
+    const authEmail = `${handle}@client.rinzgroup.id`
+
+    if (accForm.create_portal_login && accForm.portal_password.trim().length < 6) {
+      await showAlert('Password login portal klien minimal 6 karakter.', 'Validasi')
+      return
+    }
+
     setIsSaving(true)
     try {
       const created = await createAccount({
-        ...accForm,
         code: accForm.code.trim().toUpperCase(),
         name: accForm.name.trim(),
+        industry: accForm.industry.trim(),
+        status: accForm.status,
+        billing_email: accForm.billing_email.trim(),
+        pic_name: accForm.pic_name.trim(),
+        pic_phone: accForm.pic_phone.trim(),
         owner_id: profile?.id || null,
       })
-      setAccounts((prev) => [created, ...prev])
+
+      let finalAccount: Account = created
+      if (accForm.create_portal_login) {
+        try {
+          await provisionClientPortalAccount({
+            accountId: created.id,
+            displayEmail,
+            authEmail,
+            password: accForm.portal_password.trim(),
+            clientName: accForm.name.trim(),
+          })
+          finalAccount = { ...created, portal_email: displayEmail }
+          const portalUrl = `${window.location.origin}/portal/login`
+          setCopiedCreds(false)
+          setCreatedCreds({
+            clientName: accForm.name.trim(),
+            portalEmail: displayEmail,
+            password: accForm.portal_password.trim(),
+            portalUrl,
+          })
+        } catch (provErr: any) {
+          await showAlert(
+            `Klien "${created.name}" tersimpan, namun pembuatan akun login gagal: ${provErr.message}. Pastikan supabase_crm_client_portal.sql sudah dijalankan di Supabase.`,
+            'Perhatian Portal Klien'
+          )
+        }
+      }
+
+      setAccounts((prev) => [finalAccount, ...prev])
       setIsAccountModalOpen(false)
-      setAccForm({
-        code: '',
-        name: '',
-        industry: '',
-        status: 'active',
-        billing_email: '',
-        pic_name: '',
-        pic_phone: '',
-      })
     } catch (err: any) {
       await showAlert('Gagal menambah klien: ' + err.message, 'Error')
     } finally {
       setIsSaving(false)
+    }
+  }
+
+  const handleDeleteAccount = async (acc: Account) => {
+    const ok = await showConfirm(
+      `Hapus klien "${acc.name}" (${acc.code}) beserta akun login portal kliennya? Data kontrak terkait juga akan terhapus.`,
+      'Hapus Klien'
+    )
+    if (!ok) return
+    try {
+      await deleteClientAccount(acc.id)
+      setAccounts((prev) => prev.filter((a) => a.id !== acc.id))
+      setContracts((prev) => prev.filter((c) => c.account_id !== acc.id))
+    } catch (err: any) {
+      await showAlert('Gagal menghapus klien: ' + err.message, 'Error')
+    }
+  }
+
+  const handleCopyCredentials = async () => {
+    if (!createdCreds) return
+    const text = `Akses Client Portal Rinz Group (${createdCreds.clientName})\nURL: ${createdCreds.portalUrl}\nEmail Login: ${createdCreds.portalEmail}\nPassword: ${createdCreds.password}`
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedCreds(true)
+      setTimeout(() => setCopiedCreds(false), 2000)
+    } catch {
+      await showAlert('Gagal menyalin otomatis. Silakan salin manual dari kotak kredensial.', 'Info')
     }
   }
 
@@ -157,6 +295,67 @@ export function CrmPage() {
     }
   }
 
+  const openNewCatalogModal = () => {
+    setEditingCatalogId(null)
+    setCatForm(EMPTY_CATALOG_FORM)
+    setIsCatalogModalOpen(true)
+  }
+
+  const openEditCatalogModal = (svc: ServiceCatalogItem) => {
+    setEditingCatalogId(svc.id)
+    setCatForm({
+      code: svc.code,
+      name: svc.name,
+      description: svc.description || '',
+      category: svc.category,
+      default_priority: svc.default_priority,
+      standard_rate_idr: Number(svc.standard_rate_idr || 0),
+      is_covered_by_retainer: svc.is_covered_by_retainer,
+      is_active: svc.is_active,
+    })
+    setIsCatalogModalOpen(true)
+  }
+
+  const handleSaveCatalog = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!catForm.code.trim() || !catForm.name.trim()) return
+    setIsSaving(true)
+    try {
+      const saved = await saveServiceCatalogItem(
+        {
+          code: catForm.code.trim().toUpperCase(),
+          name: catForm.name.trim(),
+          description: catForm.description.trim(),
+          category: catForm.category,
+          default_priority: catForm.default_priority,
+          standard_rate_idr: Math.max(0, Number(catForm.standard_rate_idr) || 0),
+          is_covered_by_retainer: catForm.is_covered_by_retainer,
+          is_active: catForm.is_active,
+        },
+        editingCatalogId || undefined
+      )
+      setCatalog((prev) =>
+        editingCatalogId ? prev.map((c) => (c.id === saved.id ? saved : c)) : [...prev, saved]
+      )
+      setIsCatalogModalOpen(false)
+    } catch (err: any) {
+      await showAlert('Gagal menyimpan layanan katalog: ' + err.message, 'Error')
+    } finally {
+      setIsSaving(false)
+    }
+  }
+
+  const handleDeleteCatalog = async (svc: ServiceCatalogItem) => {
+    const ok = await showConfirm(`Hapus layanan "${svc.name}" (${svc.code}) dari Service Catalog?`, 'Hapus Layanan')
+    if (!ok) return
+    try {
+      await deleteServiceCatalogItem(svc.id)
+      setCatalog((prev) => prev.filter((c) => c.id !== svc.id))
+    } catch (err: any) {
+      await showAlert('Gagal menghapus layanan: ' + err.message, 'Error')
+    }
+  }
+
   const activeContracts = contracts.filter((c) => c.status === 'active')
   const totalRetainer = activeContracts.reduce((s, c) => s + Number(c.monthly_retainer_idr || 0), 0)
 
@@ -169,7 +368,7 @@ export function CrmPage() {
             Accounts, Contracts &amp; SLA
           </h1>
           <p className="mt-1 text-xs text-[#4B4B52]">
-            Single Source of Truth klien yang memvalidasi tiket layanan dan tagihan ERP secara otomatis.
+            Single Source of Truth klien yang otomatis membuat akun login Portal Klien (@client.rinzgroup) untuk tiket &amp; tagihan ERP.
           </p>
         </div>
 
@@ -220,7 +419,7 @@ export function CrmPage() {
           {canManageCrm && tab === 'accounts' && (
             <button
               type="button"
-              onClick={() => setIsAccountModalOpen(true)}
+              onClick={openNewAccountModal}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white hover:bg-[#27272A]"
             >
               <Plus size={15} weight="bold" aria-hidden="true" />
@@ -236,6 +435,16 @@ export function CrmPage() {
             >
               <Plus size={15} weight="bold" aria-hidden="true" />
               Buat Kontrak
+            </button>
+          )}
+          {canManageCrm && tab === 'catalog' && (
+            <button
+              type="button"
+              onClick={openNewCatalogModal}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white hover:bg-[#27272A]"
+            >
+              <Plus size={15} weight="bold" aria-hidden="true" />
+              Tambah Layanan
             </button>
           )}
         </div>
@@ -259,7 +468,7 @@ export function CrmPage() {
       ) : tab === 'accounts' ? (
         accounts.length === 0 ? (
           <div className="rounded-xl border border-dashed border-[#0B0B0D]/20 bg-white p-12 text-center text-sm text-[#4B4B52]">
-            Belum ada akun klien. Tambahkan klien pertama untuk mulai membuat kontrak &amp; tiket layanan.
+            Belum ada akun klien. Tambahkan klien pertama untuk mulai membuat kontrak, akun portal klien, dan tiket layanan.
           </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -269,18 +478,37 @@ export function CrmPage() {
                   <span className="rounded bg-[#F6F6F5] px-2 py-0.5 font-mono text-[11px] font-bold text-[#0B0B0D]">
                     {acc.code}
                   </span>
-                  <span className="rounded bg-[#0B0B0D] px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                    {acc.status}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded bg-[#0B0B0D] px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                      {acc.status}
+                    </span>
+                    {canManageCrm && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteAccount(acc)}
+                        aria-label={`Hapus klien ${acc.name}`}
+                        title="Hapus klien"
+                        className="flex h-7 w-7 items-center justify-center rounded-md border border-[#0B0B0D]/12 text-[#4B4B52] hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                      >
+                        <Trash size={13} weight="bold" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <h2 className="mt-3 text-base font-bold text-[#0B0B0D]">{acc.name}</h2>
                 <p className="text-xs text-[#4B4B52]">{acc.industry || 'Industri belum diisi'}</p>
-                <div className="mt-4 space-y-1 border-t border-[#0B0B0D]/8 pt-3 text-xs text-[#27272A]">
+                <div className="mt-4 space-y-1.5 border-t border-[#0B0B0D]/8 pt-3 text-xs text-[#27272A]">
                   <p>
                     <strong>PIC:</strong> {acc.pic_name || '-'} ({acc.pic_phone || '-'})
                   </p>
                   <p className="truncate">
                     <strong>Billing:</strong> {acc.billing_email || '-'}
+                  </p>
+                  <p className="flex items-center gap-1.5 truncate font-mono text-[11px] text-[#0B0B0D]">
+                    <Key size={13} weight="bold" className="shrink-0 text-[#4B4B52]" aria-hidden="true" />
+                    <span className="truncate">
+                      {acc.portal_email || `${slugifyClientHandle(acc.name)}@client.rinzgroup`}
+                    </span>
                   </p>
                 </div>
               </article>
@@ -357,11 +585,42 @@ export function CrmPage() {
                 <span className="rounded bg-[#F6F6F5] px-2 py-0.5 font-mono text-[11px] font-bold text-[#0B0B0D]">
                   {svc.code}
                 </span>
-                <span className="rounded bg-[#F6F6F5] px-2 py-0.5 text-[10px] font-bold uppercase text-[#4B4B52]">
-                  {svc.is_covered_by_retainer ? 'Retainer' : 'Out-of-Scope'}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="rounded bg-[#F6F6F5] px-2 py-0.5 text-[10px] font-bold uppercase text-[#4B4B52]">
+                    {svc.is_covered_by_retainer ? 'Retainer' : 'Out-of-Scope'}
+                  </span>
+                  {canManageCrm && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openEditCatalogModal(svc)}
+                        aria-label={`Edit layanan ${svc.name}`}
+                        title="Edit layanan"
+                        className="flex h-7 w-7 items-center justify-center rounded-md border border-[#0B0B0D]/12 text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-[#0B0B0D]"
+                      >
+                        <PencilSimple size={13} weight="bold" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteCatalog(svc)}
+                        aria-label={`Hapus layanan ${svc.name}`}
+                        title="Hapus layanan"
+                        className="flex h-7 w-7 items-center justify-center rounded-md border border-[#0B0B0D]/12 text-[#4B4B52] hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                      >
+                        <Trash size={13} weight="bold" aria-hidden="true" />
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
-              <h2 className="mt-3 text-sm font-bold text-[#0B0B0D]">{svc.name}</h2>
+              <h2 className="mt-3 text-sm font-bold text-[#0B0B0D]">
+                {svc.name}{' '}
+                {!svc.is_active && (
+                  <span className="ml-1 rounded bg-[#F6F6F5] px-1.5 py-0.5 text-[10px] font-semibold text-[#4B4B52]">
+                    Nonaktif
+                  </span>
+                )}
+              </h2>
               <p className="mt-1 text-xs leading-relaxed text-[#4B4B52]">{svc.description}</p>
               <div className="mt-4 flex items-center justify-between border-t border-[#0B0B0D]/8 pt-3 text-xs">
                 <span className="uppercase text-[#4B4B52]">Prioritas: {svc.default_priority}</span>
@@ -374,10 +633,10 @@ export function CrmPage() {
         </div>
       )}
 
-      {/* MODAL TAMBAH KLIEN */}
+      {/* MODAL TAMBAH KLIEN + AUTO PORTAL LOGIN */}
       {isAccountModalOpen && (
         <div role="dialog" aria-modal="true" aria-labelledby="new-acc-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#0B0B0D]/12 bg-white p-6 text-[#0B0B0D] shadow-xl">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-[#0B0B0D]/12 bg-white p-6 text-[#0B0B0D] shadow-xl">
             <div className="flex items-center justify-between">
               <h2 id="new-acc-title" className="text-lg font-bold">Tambah Account / Klien</h2>
               <button type="button" onClick={() => setIsAccountModalOpen(false)} aria-label="Tutup modal" className="flex h-9 w-9 items-center justify-center rounded-lg hover:bg-[#F6F6F5]">
@@ -392,7 +651,21 @@ export function CrmPage() {
                 </div>
                 <div className="col-span-2">
                   <label htmlFor="acc-name" className="mb-1 block font-semibold text-[#27272A]">Nama Perusahaan</label>
-                  <input id="acc-name" required value={accForm.name} onChange={(e) => setAccForm({ ...accForm, name: e.target.value })} placeholder="PT Contoh Nusantara" className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white" />
+                  <input
+                    id="acc-name"
+                    required
+                    value={accForm.name}
+                    onChange={(e) => {
+                      const nextName = e.target.value
+                      setAccForm((prev) => ({
+                        ...prev,
+                        name: nextName,
+                        portal_handle: portalHandleTouched ? prev.portal_handle : slugifyClientHandle(nextName),
+                      }))
+                    }}
+                    placeholder="PT Contoh Nusantara"
+                    className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white"
+                  />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2.5">
@@ -423,9 +696,179 @@ export function CrmPage() {
                 <label htmlFor="acc-email" className="mb-1 block font-semibold text-[#27272A]">Email Tagihan (Billing)</label>
                 <input id="acc-email" type="email" value={accForm.billing_email} onChange={(e) => setAccForm({ ...accForm, billing_email: e.target.value })} placeholder="finance@klien.com" className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white" />
               </div>
+
+              {/* AUTO PORTAL KLIEN CREDENTIALS */}
+              <div className="space-y-2.5 rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] p-3.5">
+                <label className="flex cursor-pointer items-center gap-2 font-bold text-[#0B0B0D]">
+                  <input
+                    type="checkbox"
+                    checked={accForm.create_portal_login}
+                    onChange={(e) => setAccForm({ ...accForm, create_portal_login: e.target.checked })}
+                    className="h-4 w-4 accent-[#0B0B0D]"
+                  />
+                  Generate akun login Portal Klien otomatis
+                </label>
+
+                {accForm.create_portal_login && (
+                  <div className="space-y-2.5 pt-1">
+                    <div>
+                      <label htmlFor="acc-portal-handle" className="mb-1 block font-semibold text-[#27272A]">
+                        Email Login Portal Klien
+                      </label>
+                      <div className="flex items-center overflow-hidden rounded-lg border border-[#0B0B0D]/18 bg-white">
+                        <input
+                          id="acc-portal-handle"
+                          required={accForm.create_portal_login}
+                          value={accForm.portal_handle}
+                          onChange={(e) => {
+                            setPortalHandleTouched(true)
+                            setAccForm({ ...accForm, portal_handle: e.target.value.toLowerCase().replace(/[^a-z0-9._-]/g, '') })
+                          }}
+                          placeholder="nama"
+                          className="min-h-[40px] min-w-0 flex-1 px-3 font-mono text-xs text-[#0B0B0D] focus:outline-none"
+                        />
+                        <span className="shrink-0 bg-[#F6F6F5] px-2.5 py-2.5 font-mono text-[11px] font-bold text-[#4B4B52] border-l border-[#0B0B0D]/12">
+                          @client.rinzgroup
+                        </span>
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="acc-portal-pw" className="mb-1 block font-semibold text-[#27272A]">
+                        Password Awal Portal Klien
+                      </label>
+                      <input
+                        id="acc-portal-pw"
+                        required={accForm.create_portal_login}
+                        value={accForm.portal_password}
+                        onChange={(e) => setAccForm({ ...accForm, portal_password: e.target.value })}
+                        className="min-h-[40px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-3 font-mono text-xs text-[#0B0B0D]"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="flex gap-2 pt-2">
                 <button type="button" onClick={() => setIsAccountModalOpen(false)} className="min-h-[42px] flex-1 rounded-lg border border-[#0B0B0D]/20 font-semibold">Batal</button>
                 <button type="submit" disabled={isSaving} className="min-h-[42px] flex-1 rounded-lg bg-[#0B0B0D] font-bold text-white disabled:opacity-45">{isSaving ? 'Menyimpan...' : 'Simpan Klien'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL KREDENSIAL LOGIN PORTAL KLIEN BARU */}
+      {createdCreds && (
+        <div role="dialog" aria-modal="true" aria-label="Kredensial Login Portal Klien" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#0B0B0D]/12 bg-white p-6 text-[#0B0B0D] shadow-xl">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold">Akun Portal Klien Siap Dipakai</h2>
+              <button type="button" onClick={() => setCreatedCreds(null)} aria-label="Tutup modal" className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-[#F6F6F5]">
+                <X size={16} weight="bold" aria-hidden="true" />
+              </button>
+            </div>
+            <p className="mt-1.5 text-xs text-[#4B4B52]">
+              Berikan kredensial ini kepada <strong>{createdCreds.clientName}</strong> agar mereka bisa login ke Client Portal untuk kirim tiket dan cek tagihan.
+            </p>
+            <div className="mt-4 space-y-2 rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] p-3.5 text-xs">
+              <div>
+                <span className="text-[11px] font-semibold text-[#4B4B52]">URL Portal Klien</span>
+                <p className="font-mono font-bold text-[#0B0B0D] break-all">{createdCreds.portalUrl}</p>
+              </div>
+              <div>
+                <span className="text-[11px] font-semibold text-[#4B4B52]">Email Login</span>
+                <p className="font-mono font-bold text-[#0B0B0D]">{createdCreds.portalEmail}</p>
+              </div>
+              <div>
+                <span className="text-[11px] font-semibold text-[#4B4B52]">Password Awal</span>
+                <p className="font-mono font-bold text-[#0B0B0D]">{createdCreds.password}</p>
+              </div>
+            </div>
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCopyCredentials()}
+                className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white hover:bg-[#27272A]"
+              >
+                {copiedCreds ? <Check size={14} weight="bold" /> : <Copy size={14} weight="bold" />}
+                <span>{copiedCreds ? 'Tersalin!' : 'Salin Kredensial'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreatedCreds(null)}
+                className="min-h-[40px] rounded-lg border border-[#0B0B0D]/20 px-4 text-xs font-semibold"
+              >
+                Selesai
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL TAMBAH / EDIT SERVICE CATALOG */}
+      {isCatalogModalOpen && (
+        <div role="dialog" aria-modal="true" aria-labelledby="cat-modal-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-[#0B0B0D]/12 bg-white p-6 text-[#0B0B0D] shadow-xl">
+            <div className="flex items-center justify-between">
+              <h2 id="cat-modal-title" className="text-lg font-bold">
+                {editingCatalogId ? 'Edit Layanan Katalog' : 'Tambah Layanan Katalog'}
+              </h2>
+              <button type="button" onClick={() => setIsCatalogModalOpen(false)} aria-label="Tutup modal" className="flex h-9 w-9 items-center justify-center rounded-lg hover:bg-[#F6F6F5]">
+                <X size={18} weight="bold" aria-hidden="true" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveCatalog} className="mt-4 space-y-3.5 text-xs">
+              <div className="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label htmlFor="cat-code" className="mb-1 block font-semibold text-[#27272A]">Kode</label>
+                  <input id="cat-code" required value={catForm.code} onChange={(e) => setCatForm({ ...catForm, code: e.target.value })} placeholder="SVC-01" className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white" />
+                </div>
+                <div className="col-span-2">
+                  <label htmlFor="cat-name" className="mb-1 block font-semibold text-[#27272A]">Nama Layanan</label>
+                  <input id="cat-name" required value={catForm.name} onChange={(e) => setCatForm({ ...catForm, name: e.target.value })} placeholder="Update Fitur Website" className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white" />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="cat-desc" className="mb-1 block font-semibold text-[#27272A]">Deskripsi</label>
+                <textarea id="cat-desc" rows={3} value={catForm.description} onChange={(e) => setCatForm({ ...catForm, description: e.target.value })} placeholder="Detail cakupan layanan..." className="w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] p-3 text-sm focus:bg-white" />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label htmlFor="cat-category" className="mb-1 block font-semibold text-[#27272A]">Kategori</label>
+                  <select id="cat-category" value={catForm.category} onChange={(e) => setCatForm({ ...catForm, category: e.target.value as ServiceCategory })} className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-sm">
+                    <option value="service_request">Service Request</option>
+                    <option value="incident">Incident</option>
+                    <option value="update_service">Update Service</option>
+                    <option value="change_request">Change Request</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="cat-prio" className="mb-1 block font-semibold text-[#27272A]">Prioritas Default</label>
+                  <select id="cat-prio" value={catForm.default_priority} onChange={(e) => setCatForm({ ...catForm, default_priority: e.target.value as PriorityLevel })} className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-sm">
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                    <option value="critical">Critical</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label htmlFor="cat-rate" className="mb-1 block font-semibold text-[#27272A]">Tarif Standar (Rp) — 0 jika termasuk kontrak</label>
+                <input id="cat-rate" type="number" min={0} value={catForm.standard_rate_idr} onChange={(e) => setCatForm({ ...catForm, standard_rate_idr: Number(e.target.value) })} className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white" />
+              </div>
+              <div className="flex flex-wrap gap-4 pt-1">
+                <label className="flex cursor-pointer items-center gap-2 font-semibold text-[#0B0B0D]">
+                  <input type="checkbox" checked={catForm.is_covered_by_retainer} onChange={(e) => setCatForm({ ...catForm, is_covered_by_retainer: e.target.checked })} className="h-4 w-4 accent-[#0B0B0D]" />
+                  Termasuk Retainer
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 font-semibold text-[#0B0B0D]">
+                  <input type="checkbox" checked={catForm.is_active} onChange={(e) => setCatForm({ ...catForm, is_active: e.target.checked })} className="h-4 w-4 accent-[#0B0B0D]" />
+                  Aktif di Portal Klien
+                </label>
+              </div>
+              <div className="flex gap-2 pt-2">
+                <button type="button" onClick={() => setIsCatalogModalOpen(false)} className="min-h-[42px] flex-1 rounded-lg border border-[#0B0B0D]/20 font-semibold">Batal</button>
+                <button type="submit" disabled={isSaving} className="min-h-[42px] flex-1 rounded-lg bg-[#0B0B0D] font-bold text-white disabled:opacity-45">{isSaving ? 'Menyimpan...' : 'Simpan Layanan'}</button>
               </div>
             </form>
           </div>

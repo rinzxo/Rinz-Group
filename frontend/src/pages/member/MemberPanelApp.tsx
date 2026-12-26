@@ -44,6 +44,7 @@ export function MemberPanelApp() {
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/download" element={<DownloadAppPage />} />
+            <Route path="/portal/login" element={<LoginPage />} />
             <Route path="/portal" element={<ClientPortalPage />} />
             <Route path="/executive-ai" element={<ExecutiveAgentPage />} />
             <Route element={<MemberLayout />}>

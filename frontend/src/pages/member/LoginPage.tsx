@@ -1,4 +1,4 @@
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Capacitor } from '@capacitor/core'
 import { AndroidLogo } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
@@ -7,8 +7,17 @@ import { useMember } from '../../context/MemberContext'
 
 type AuthMode = 'login' | 'register' | 'forgot' | 'recovery'
 
+function normalizeLoginEmail(raw: string): string {
+  const clean = raw.trim().toLowerCase()
+  // Map short @client.rinzgroup login ID to RFC-valid Supabase auth email
+  if (clean.endsWith('@client.rinzgroup')) return `${clean}.id`
+  return clean
+}
+
 export function LoginPage() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const isClientPortalLogin = location.pathname.startsWith('/portal')
   const { refreshProfile } = useMember()
   const [mode, setMode] = useState<AuthMode>('login')
   const [email, setEmail] = useState('')
@@ -99,14 +108,14 @@ export function LoginPage() {
 
       // Login
       const { data, error } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
+        email: normalizeLoginEmail(email),
         password,
       })
       if (error) throw error
 
       const { data: profileData, error: profileError } = await supabase
         .from('employee_profiles')
-        .select('is_approved')
+        .select('is_approved, app_role')
         .eq('id', data.user.id)
         .single()
 
@@ -121,7 +130,7 @@ export function LoginPage() {
 
       setStatus('success')
       await refreshProfile()
-      navigate('/')
+      navigate(profileData.app_role === 'client' ? '/portal' : '/')
     } catch (err: unknown) {
       setFeedbackMsg(err instanceof Error ? err.message : 'Autentikasi gagal.')
       setStatus('error')
@@ -135,7 +144,9 @@ export function LoginPage() {
         ? 'Reset Password'
         : mode === 'recovery'
           ? 'Buat Password Baru'
-          : 'Rinz Member Portal'
+          : isClientPortalLogin
+            ? 'Rinz Client Portal'
+            : 'Rinz Member Portal'
 
   const subtitle =
     mode === 'register'
@@ -144,7 +155,9 @@ export function LoginPage() {
         ? 'Masukkan email akun untuk menerima tautan reset password'
         : mode === 'recovery'
           ? 'Masukkan password baru untuk akun Anda'
-          : 'Masuk ke ruang kerja internal Rinz Group'
+          : isClientPortalLogin
+            ? 'Masuk dengan akun nama@client.rinzgroup untuk kirim tiket & cek tagihan'
+            : 'Masuk ke ruang kerja internal Rinz Group'
 
   return (
     <div className="finance-workbench flex min-h-screen items-center justify-center bg-[#F6F6F5] px-5 py-10 text-[#0B0B0D]">
@@ -199,11 +212,12 @@ export function LoginPage() {
               </label>
               <input
                 id="login-email"
-                type="email"
+                type={mode === 'login' ? 'text' : 'email'}
+                inputMode="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
-                placeholder="nama@gmail.com"
+                placeholder={isClientPortalLogin ? 'nama@client.rinzgroup' : 'nama@gmail.com atau nama@client.rinzgroup'}
                 className="min-h-[44px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3.5 py-2 text-sm text-[#0B0B0D] placeholder:text-[#4B4B52] focus:border-[#0B0B0D] focus:bg-white"
               />
             </div>

@@ -28,6 +28,7 @@ export type Account = {
   industry: string
   status: AccountStatus
   billing_email: string
+  portal_email?: string
   pic_name: string
   pic_phone: string
   owner_id?: string | null

@@ -61,7 +61,7 @@ export function ClientPortalPage() {
     )
   }
 
-  if (!profile) return <Navigate to="/login" replace />
+  if (!profile) return <Navigate to="/portal/login" replace />
 
   const activeContract = contracts.find((c) => c.status === 'active') || contracts[0]
   const accountId = profile.accountId || activeContract?.account_id
@@ -108,7 +108,7 @@ export function ClientPortalPage() {
             </Link>
           )}
           <Link
-            to="/login"
+            to="/portal/login"
             onClick={() => import('../../services/supabase').then((s) => s.supabase.auth.signOut())}
             className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-3 text-xs font-bold !text-white"
           >
