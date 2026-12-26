@@ -9,15 +9,18 @@ import {
   deleteServiceCatalogItem,
   fetchAccounts,
   fetchContracts,
+  fetchExternalBusinessAssets,
   fetchServiceCatalog,
   fetchSlaPolicies,
   provisionClientPortalAccount,
   saveServiceCatalogItem,
+  updateAccount,
 } from '../../services/psa'
 import { formatIDR } from '../../services/finance'
 import type {
   Account,
   Contract,
+  ExternalBusinessAsset,
   PriorityLevel,
   ServiceCatalogItem,
   ServiceCategory,
@@ -64,11 +67,13 @@ export function CrmPage() {
   const [contracts, setContracts] = useState<Contract[]>([])
   const [slas, setSlas] = useState<SlaPolicy[]>([])
   const [catalog, setCatalog] = useState<ServiceCatalogItem[]>([])
+  const [externalAssets, setExternalAssets] = useState<ExternalBusinessAsset[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
 
-  // Add client modal + auto-generated @client.rinzgroup credentials
+  // Add / Edit client modal + auto-generated @client.rinzgroup credentials
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false)
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
   const [portalHandleTouched, setPortalHandleTouched] = useState(false)
   const [accForm, setAccForm] = useState({
     code: '',
@@ -78,6 +83,7 @@ export function CrmPage() {
     billing_email: '',
     pic_name: '',
     pic_phone: '',
+    business_asset_id: '',
     create_portal_login: true,
     portal_handle: '',
     portal_password: generateClientPassword(),
@@ -142,16 +148,18 @@ export function CrmPage() {
     setIsLoading(true)
     setLoadError(null)
     try {
-      const [accs, cons, slaList, svcList] = await Promise.all([
+      const [accs, cons, slaList, svcList, extAssets] = await Promise.all([
         fetchAccounts(),
         fetchContracts(),
         fetchSlaPolicies(),
         fetchServiceCatalog(),
+        fetchExternalBusinessAssets(),
       ])
       setAccounts(accs)
       setContracts(cons)
       setSlas(slaList)
       setCatalog(svcList)
+      setExternalAssets(extAssets)
       if (!conForm.account_id && accs.length > 0) {
         setConForm((prev) => ({ ...prev, account_id: accs[0].id }))
       }
@@ -170,6 +178,7 @@ export function CrmPage() {
   }
 
   const openNewAccountModal = () => {
+    setEditingAccountId(null)
     setPortalHandleTouched(false)
     setAccForm({
       code: '',
@@ -179,9 +188,32 @@ export function CrmPage() {
       billing_email: '',
       pic_name: '',
       pic_phone: '',
+      business_asset_id: '',
       create_portal_login: true,
       portal_handle: '',
       portal_password: generateClientPassword(),
+    })
+    setIsAccountModalOpen(true)
+  }
+
+  const openEditAccountModal = (acc: Account) => {
+    setEditingAccountId(acc.id)
+    setPortalHandleTouched(true)
+    const existingHandle = acc.portal_email
+      ? acc.portal_email.replace(/@client\.rinzgroup(\.id)?$/i, '')
+      : slugifyClientHandle(acc.name)
+    setAccForm({
+      code: acc.code,
+      name: acc.name,
+      industry: acc.industry || '',
+      status: acc.status,
+      billing_email: acc.billing_email || '',
+      pic_name: acc.pic_name || '',
+      pic_phone: acc.pic_phone || '',
+      business_asset_id: acc.business_asset_id || '',
+      create_portal_login: true,
+      portal_handle: existingHandle,
+      portal_password: '',
     })
     setIsAccountModalOpen(true)
   }
@@ -192,56 +224,82 @@ export function CrmPage() {
     const handle = slugifyClientHandle(accForm.portal_handle || accForm.name)
     const displayEmail = `${handle}@client.rinzgroup`
     const authEmail = `${handle}@client.rinzgroup.id`
+    const trimmedPw = accForm.portal_password.trim()
 
-    if (accForm.create_portal_login && accForm.portal_password.trim().length < 6) {
+    if (accForm.create_portal_login && !editingAccountId && trimmedPw.length < 6) {
       await showAlert('Password login portal klien minimal 6 karakter.', 'Validasi')
+      return
+    }
+    if (accForm.create_portal_login && editingAccountId && trimmedPw.length > 0 && trimmedPw.length < 6) {
+      await showAlert('Password baru minimal 6 karakter (atau kosongkan jika tidak ingin ubah password).', 'Validasi')
       return
     }
 
     setIsSaving(true)
     try {
-      const created = await createAccount({
-        code: accForm.code.trim().toUpperCase(),
-        name: accForm.name.trim(),
-        industry: accForm.industry.trim(),
-        status: accForm.status,
-        billing_email: accForm.billing_email.trim(),
-        pic_name: accForm.pic_name.trim(),
-        pic_phone: accForm.pic_phone.trim(),
-        owner_id: profile?.id || null,
-      })
+      let savedAcc: Account
+      if (editingAccountId) {
+        savedAcc = await updateAccount(editingAccountId, {
+          code: accForm.code.trim().toUpperCase(),
+          name: accForm.name.trim(),
+          industry: accForm.industry.trim(),
+          status: accForm.status,
+          billing_email: accForm.billing_email.trim(),
+          pic_name: accForm.pic_name.trim(),
+          pic_phone: accForm.pic_phone.trim(),
+          business_asset_id: accForm.business_asset_id || null,
+        })
+      } else {
+        savedAcc = await createAccount({
+          code: accForm.code.trim().toUpperCase(),
+          name: accForm.name.trim(),
+          industry: accForm.industry.trim(),
+          status: accForm.status,
+          billing_email: accForm.billing_email.trim(),
+          pic_name: accForm.pic_name.trim(),
+          pic_phone: accForm.pic_phone.trim(),
+          business_asset_id: accForm.business_asset_id || null,
+          owner_id: profile?.id || null,
+        })
+      }
 
-      let finalAccount: Account = created
+      let finalAccount: Account = savedAcc
       if (accForm.create_portal_login) {
         try {
           await provisionClientPortalAccount({
-            accountId: created.id,
+            accountId: savedAcc.id,
             displayEmail,
             authEmail,
-            password: accForm.portal_password.trim(),
+            password: trimmedPw,
             clientName: accForm.name.trim(),
           })
-          finalAccount = { ...created, portal_email: displayEmail }
-          const portalUrl = `${window.location.origin}/portal/login`
-          setCopiedCreds(false)
-          setCreatedCreds({
-            clientName: accForm.name.trim(),
-            portalEmail: displayEmail,
-            password: accForm.portal_password.trim(),
-            portalUrl,
-          })
+          finalAccount = { ...savedAcc, portal_email: displayEmail }
+          if (!editingAccountId || trimmedPw.length >= 6) {
+            const portalUrl = `${window.location.origin}/portal/login`
+            setCopiedCreds(false)
+            setCreatedCreds({
+              clientName: accForm.name.trim(),
+              portalEmail: displayEmail,
+              password: trimmedPw || '(tidak berubah)',
+              portalUrl,
+            })
+          }
         } catch (provErr: any) {
           await showAlert(
-            `Klien "${created.name}" tersimpan, namun pembuatan akun login gagal: ${provErr.message}. Pastikan supabase_crm_client_portal.sql sudah dijalankan di Supabase.`,
+            `Data klien "${savedAcc.name}" tersimpan, namun sinkronisasi akun portal gagal: ${provErr.message}. Pastikan supabase_crm_client_portal.sql terbaru sudah dijalankan di Supabase.`,
             'Perhatian Portal Klien'
           )
         }
       }
 
-      setAccounts((prev) => [finalAccount, ...prev])
+      setAccounts((prev) =>
+        editingAccountId
+          ? prev.map((a) => (a.id === finalAccount.id ? finalAccount : a))
+          : [finalAccount, ...prev]
+      )
       setIsAccountModalOpen(false)
     } catch (err: any) {
-      await showAlert('Gagal menambah klien: ' + err.message, 'Error')
+      await showAlert('Gagal menyimpan klien: ' + err.message, 'Error')
     } finally {
       setIsSaving(false)
     }
@@ -358,6 +416,12 @@ export function CrmPage() {
 
   const activeContracts = contracts.filter((c) => c.status === 'active')
   const totalRetainer = activeContracts.reduce((s, c) => s + Number(c.monthly_retainer_idr || 0), 0)
+  const assetById = new Map(externalAssets.map((a) => [a.id, a]))
+  const accountById = new Map(accounts.map((a) => [a.id, a]))
+  const selectedContractAccount = accountById.get(conForm.account_id)
+  const selectedContractAsset = selectedContractAccount?.business_asset_id
+    ? assetById.get(selectedContractAccount.business_asset_id)
+    : undefined
 
   return (
     <div className="mx-auto max-w-[1400px] space-y-6">
@@ -483,20 +547,37 @@ export function CrmPage() {
                       {acc.status}
                     </span>
                     {canManageCrm && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteAccount(acc)}
-                        aria-label={`Hapus klien ${acc.name}`}
-                        title="Hapus klien"
-                        className="flex h-7 w-7 items-center justify-center rounded-md border border-[#0B0B0D]/12 text-[#4B4B52] hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                      >
-                        <Trash size={13} weight="bold" aria-hidden="true" />
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditAccountModal(acc)}
+                          aria-label={`Edit klien ${acc.name}`}
+                          title="Edit klien & kredensial portal"
+                          className="flex h-7 w-7 items-center justify-center rounded-md border border-[#0B0B0D]/12 text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-[#0B0B0D]"
+                        >
+                          <PencilSimple size={13} weight="bold" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteAccount(acc)}
+                          aria-label={`Hapus klien ${acc.name}`}
+                          title="Hapus klien"
+                          className="flex h-7 w-7 items-center justify-center rounded-md border border-[#0B0B0D]/12 text-[#4B4B52] hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash size={13} weight="bold" aria-hidden="true" />
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
                 <h2 className="mt-3 text-base font-bold text-[#0B0B0D]">{acc.name}</h2>
                 <p className="text-xs text-[#4B4B52]">{acc.industry || 'Industri belum diisi'}</p>
+                {acc.business_asset_id && assetById.get(acc.business_asset_id) && (
+                  <p className="mt-2 inline-flex items-center rounded-md border border-[#0B0B0D]/12 bg-[#F6F6F5] px-2 py-0.5 text-[11px] font-bold text-[#0B0B0D]">
+                    Bagi Hasil Rinz: {Number(assetById.get(acc.business_asset_id)!.ownership_pct)}% ·{' '}
+                    {assetById.get(acc.business_asset_id)!.name}
+                  </p>
+                )}
                 <div className="mt-4 space-y-1.5 border-t border-[#0B0B0D]/8 pt-3 text-xs text-[#27272A]">
                   <p>
                     <strong>PIC:</strong> {acc.pic_name || '-'} ({acc.pic_phone || '-'})
@@ -566,10 +647,27 @@ export function CrmPage() {
                       </p>
                     </td>
                     <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                      <p className="font-bold text-[#0B0B0D]">{formatIDR(c.monthly_retainer_idr)}</p>
-                      <p className="text-[11px] text-[#4B4B52]">
-                        Overage {formatIDR(c.overage_hourly_rate_idr)}/jam
-                      </p>
+                      {(() => {
+                        const acc = accountById.get(c.account_id)
+                        const linkedAsset = acc?.business_asset_id ? assetById.get(acc.business_asset_id) : undefined
+                        return (
+                          <>
+                            <p className="font-bold text-[#0B0B0D]">
+                              {linkedAsset && Number(c.monthly_retainer_idr) === 0
+                                ? `Bagi Hasil ${Number(linkedAsset.ownership_pct)}%`
+                                : formatIDR(c.monthly_retainer_idr)}
+                            </p>
+                            {linkedAsset && Number(c.monthly_retainer_idr) > 0 && (
+                              <p className="text-[11px] font-semibold text-[#0B0B0D]">
+                                + Bagi Hasil {Number(linkedAsset.ownership_pct)}% ({linkedAsset.ticker})
+                              </p>
+                            )}
+                            <p className="text-[11px] text-[#4B4B52]">
+                              Overage {formatIDR(c.overage_hourly_rate_idr)}/jam
+                            </p>
+                          </>
+                        )
+                      })()}
                     </td>
                   </tr>
                 ))}
@@ -638,7 +736,9 @@ export function CrmPage() {
         <div role="dialog" aria-modal="true" aria-labelledby="new-acc-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border border-[#0B0B0D]/12 bg-white p-6 text-[#0B0B0D] shadow-xl">
             <div className="flex items-center justify-between">
-              <h2 id="new-acc-title" className="text-lg font-bold">Tambah Account / Klien</h2>
+              <h2 id="new-acc-title" className="text-lg font-bold">
+                {editingAccountId ? 'Edit Klien & Portal Login' : 'Tambah Account / Klien'}
+              </h2>
               <button type="button" onClick={() => setIsAccountModalOpen(false)} aria-label="Tutup modal" className="flex h-9 w-9 items-center justify-center rounded-lg hover:bg-[#F6F6F5]">
                 <X size={18} weight="bold" aria-hidden="true" />
               </button>
@@ -697,6 +797,25 @@ export function CrmPage() {
                 <input id="acc-email" type="email" value={accForm.billing_email} onChange={(e) => setAccForm({ ...accForm, billing_email: e.target.value })} placeholder="finance@klien.com" className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white" />
               </div>
 
+              <div>
+                <label htmlFor="acc-asset" className="mb-1 block font-semibold text-[#27272A]">
+                  Tautkan Aset Eksternal / Bagi Hasil Rinz Group (Opsional)
+                </label>
+                <select
+                  id="acc-asset"
+                  value={accForm.business_asset_id}
+                  onChange={(e) => setAccForm({ ...accForm, business_asset_id: e.target.value })}
+                  className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-sm"
+                >
+                  <option value="">Klien Reguler (Retainer / Proyek)</option>
+                  {externalAssets.map((asset) => (
+                    <option key={asset.id} value={asset.id}>
+                      {asset.name} ({asset.ticker}) · Porsi Rinz {Number(asset.ownership_pct)}%
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {/* AUTO PORTAL KLIEN CREDENTIALS */}
               <div className="space-y-2.5 rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] p-3.5">
                 <label className="flex cursor-pointer items-center gap-2 font-bold text-[#0B0B0D]">
@@ -706,7 +825,9 @@ export function CrmPage() {
                     onChange={(e) => setAccForm({ ...accForm, create_portal_login: e.target.checked })}
                     className="h-4 w-4 accent-[#0B0B0D]"
                   />
-                  Generate akun login Portal Klien otomatis
+                  {editingAccountId
+                    ? 'Sinkronkan / Reset Akun Login Portal Klien'
+                    : 'Generate akun login Portal Klien otomatis'}
                 </label>
 
                 {accForm.create_portal_login && (
@@ -734,13 +855,14 @@ export function CrmPage() {
                     </div>
                     <div>
                       <label htmlFor="acc-portal-pw" className="mb-1 block font-semibold text-[#27272A]">
-                        Password Awal Portal Klien
+                        {editingAccountId ? 'Password Baru (Kosongkan jika tidak ganti)' : 'Password Awal Portal Klien'}
                       </label>
                       <input
                         id="acc-portal-pw"
-                        required={accForm.create_portal_login}
+                        required={accForm.create_portal_login && !editingAccountId}
                         value={accForm.portal_password}
                         onChange={(e) => setAccForm({ ...accForm, portal_password: e.target.value })}
+                        placeholder={editingAccountId ? 'Isi minimal 6 karakter untuk reset password' : 'Rinz-XXXXXX'}
                         className="min-h-[40px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-3 font-mono text-xs text-[#0B0B0D]"
                       />
                     </div>
@@ -893,6 +1015,12 @@ export function CrmPage() {
                     <option key={a.id} value={a.id}>{a.code} · {a.name}</option>
                   ))}
                 </select>
+                {selectedContractAsset && (
+                  <p className="mt-1.5 rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] px-3 py-2 text-[11px] text-[#0B0B0D]">
+                    Terhubung ke aset <strong>{selectedContractAsset.name}</strong> (Porsi Rinz Group{' '}
+                    <strong>{Number(selectedContractAsset.ownership_pct)}%</strong>). Isi Retainer = 0 jika murni bagi hasil, atau isi nominal retainer tetap di luar bagi hasil.
+                  </p>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-2.5">
                 <div>

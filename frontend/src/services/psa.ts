@@ -34,11 +34,35 @@ export async function createAccount(payload: {
   portal_email?: string
   pic_name: string
   pic_phone: string
+  business_asset_id?: string | null
   owner_id?: string | null
 }): Promise<Account> {
   const { data, error } = await supabase
     .from('accounts')
     .insert([payload])
+    .select('*')
+    .single()
+  if (error) throw error
+  return data as Account
+}
+
+export async function updateAccount(
+  id: string,
+  payload: {
+    code: string
+    name: string
+    industry: string
+    status: Account['status']
+    billing_email: string
+    pic_name: string
+    pic_phone: string
+    business_asset_id?: string | null
+  }
+): Promise<Account> {
+  const { data, error } = await supabase
+    .from('accounts')
+    .update({ ...payload, updated_at: new Date().toISOString() })
+    .eq('id', id)
     .select('*')
     .single()
   if (error) throw error
