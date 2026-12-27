@@ -815,11 +815,52 @@ export function ContractDocumentView({
     }
   }
 
-  const handlePrint = () => {
-    const content = printRef.current?.innerHTML
-    if (!content) return
+  const [hasRg3cLogo, setHasRg3cLogo] = useState(true)
+
+  const handlePrint = async () => {
+    const sourceEl = printRef.current
+    if (!sourceEl) return
     const win = window.open('', '_blank', 'width=920,height=1100')
     if (!win) return
+
+    // Clone and inline all <img> sources as base64 data URLs so PDF/print never misses logos or signatures
+    const clone = sourceEl.cloneNode(true) as HTMLElement
+    const liveImgs = Array.from(sourceEl.querySelectorAll('img'))
+    const cloneImgs = Array.from(clone.querySelectorAll('img'))
+    await Promise.all(
+      cloneImgs.map(async (cImg, idx) => {
+        const src = cImg.getAttribute('src') || ''
+        if (!src || src.startsWith('data:')) return
+        try {
+          const liveImg = liveImgs[idx]
+          if (liveImg && liveImg.complete && liveImg.naturalWidth > 0) {
+            const c = document.createElement('canvas')
+            c.width = liveImg.naturalWidth
+            c.height = liveImg.naturalHeight
+            const ctx = c.getContext('2d')
+            if (ctx) {
+              ctx.drawImage(liveImg, 0, 0)
+              cImg.setAttribute('src', c.toDataURL('image/png'))
+              return
+            }
+          }
+          const resp = await fetch(new URL(src, window.location.origin).href)
+          if (resp.ok) {
+            const blob = await resp.blob()
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+              const r = new FileReader()
+              r.onload = () => resolve(String(r.result || ''))
+              r.onerror = () => reject(new Error('read failed'))
+              r.readAsDataURL(blob)
+            })
+            if (dataUrl) cImg.setAttribute('src', dataUrl)
+          }
+        } catch {
+          cImg.setAttribute('src', new URL(src, window.location.origin).href)
+        }
+      })
+    )
+
     const origin = window.location.origin
     win.document.open()
     win.document.write(`<!doctype html>
@@ -830,16 +871,29 @@ export function ContractDocumentView({
   <base href="${origin}/" />
   <style>
     @page { size: A4; margin: 18mm 20mm; }
-    * { box-sizing: border-box; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     body { margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, 'Liberation Sans', 'Plus Jakarta Sans', sans-serif; font-size: 11pt; line-height: 1.55; }
     img { max-width: 100%; }
   </style>
 </head>
-<body>${content}</body>
+<body>${clone.innerHTML}</body>
 </html>`)
     win.document.close()
+
+    const imgs = Array.from(win.document.images)
+    await Promise.all(
+      imgs.map((img) =>
+        img.complete
+          ? Promise.resolve()
+          : new Promise<void>((resolve) => {
+              img.onload = () => resolve()
+              img.onerror = () => resolve()
+              setTimeout(resolve, 1500)
+            })
+      )
+    )
     win.focus()
-    setTimeout(() => win.print(), 300)
+    setTimeout(() => win.print(), 150)
   }
 
   return (
@@ -897,7 +951,7 @@ export function ContractDocumentView({
             )}
             <button
               type="button"
-              onClick={handlePrint}
+              onClick={() => void handlePrint()}
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-3.5 text-xs font-bold text-white hover:bg-[#27272A]"
             >
               <Printer size={15} weight="bold" aria-hidden="true" />
@@ -1123,9 +1177,18 @@ export function ContractDocumentView({
                   E : contact.rinzgroup@gmail.com &nbsp; W : rinzgroup.web.id
                 </div>
               </div>
-              <div style={{ fontWeight: 900, fontSize: '20px', letterSpacing: '-0.04em', flexShrink: 0, lineHeight: 1 }}>
-                RG3C+<sup style={{ fontSize: '9px' }}>TM</sup>
-              </div>
+              {hasRg3cLogo ? (
+                <img
+                  src="/assets/logo/RG3C.png"
+                  alt="RG3C+"
+                  onError={() => setHasRg3cLogo(false)}
+                  style={{ height: '42px', width: 'auto', maxWidth: '96px', objectFit: 'contain', flexShrink: 0 }}
+                />
+              ) : (
+                <div style={{ fontWeight: 900, fontSize: '20px', letterSpacing: '-0.04em', flexShrink: 0, lineHeight: 1 }}>
+                  RG3C+<sup style={{ fontSize: '9px' }}>TM</sup>
+                </div>
+              )}
             </div>
 
             {/* NOMOR & TANGGAL */}
