@@ -188,6 +188,13 @@ export function ClientPortalPage() {
                   <p className="mt-0.5 text-xs text-white/75">
                     {activeContract.contract_number} · Berlaku s/d {activeContract.end_date}
                   </p>
+                  {activeContract.delete_requested_by && (
+                    <p className="mt-2 inline-block rounded bg-red-600 px-2.5 py-1 text-[11px] font-bold text-white">
+                      {activeContract.delete_requested_by === 'rinz'
+                        ? 'Rinz Group mengajukan hapus kontrak (klik Lihat Kontrak untuk konfirmasi)'
+                        : 'Pengajuan hapus kontrak Anda menunggu persetujuan Rinz Group'}
+                    </p>
+                  )}
                 </div>
                 <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                   {!activeContract.client_signed_at && (
@@ -451,6 +458,10 @@ export function ClientPortalPage() {
           onContractUpdated={(updated) => {
             setViewingContract(updated)
             setContracts((prev) => prev.map((c) => (c.id === updated.id ? updated : c)))
+          }}
+          onContractDeleted={(deletedId) => {
+            setViewingContract(null)
+            setContracts((prev) => prev.filter((c) => c.id !== deletedId))
           }}
           onClose={() => setViewingContract(null)}
         />

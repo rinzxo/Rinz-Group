@@ -244,6 +244,31 @@ export async function signClientContract(params: {
   return data as unknown as Contract
 }
 
+export async function requestContractDeletion(contractId: string, reason = ''): Promise<Contract> {
+  const { data, error } = await supabase.rpc('request_contract_deletion', {
+    p_contract_id: contractId,
+    p_reason: reason,
+  })
+  if (error) throw error
+  return data as unknown as Contract
+}
+
+export async function cancelContractDeletionRequest(contractId: string): Promise<Contract> {
+  const { data, error } = await supabase.rpc('cancel_contract_deletion_request', {
+    p_contract_id: contractId,
+  })
+  if (error) throw error
+  return data as unknown as Contract
+}
+
+export async function confirmContractDeletion(contractId: string): Promise<{ deleted: boolean; id: string }> {
+  const { data, error } = await supabase.rpc('confirm_contract_deletion', {
+    p_contract_id: contractId,
+  })
+  if (error) throw error
+  return data as { deleted: boolean; id: string }
+}
+
 export async function fetchServiceCatalog(): Promise<ServiceCatalogItem[]> {
   const { data, error } = await supabase
     .from('service_catalog')

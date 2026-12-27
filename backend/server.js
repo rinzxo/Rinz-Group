@@ -1511,6 +1511,94 @@ app.post('/api/crm/suggest-counter-clause', async (req, res) => {
   }
 })
 
+app.post('/api/crm/autofix-contract', async (req, res) => {
+  try {
+    const apiKey = process.env.GEMINI_API_KEY?.trim()
+    if (!apiKey) {
+      return res.status(500).json({ error: 'GEMINI_API_KEY belum dikonfigurasi di server.' })
+    }
+    const { contract, clientName, legalReview } = req.body || {}
+    if (!contract) {
+      return res.status(400).json({ error: 'Data kontrak wajib diisi untuk perbaikan otomatis.' })
+    }
+
+    const prompt = `Kamu adalah Legal Counsel PT Rinz Group Inovasi.
+Tugas: Perbaiki pasal-pasal kontrak berikut berdasarkan hasil Audit Risiko AI dan Standar Legal Playbook Rinz Group agar adil untuk kedua belah pihak dan aman secara hukum Indonesia (KUHPerdata, UU ITE, Bekasi/BANI).
+
+STANDAR PLAYBOOK:
+${RINZ_LEGAL_PLAYBOOK_SUMMARY}
+
+KLIEN: ${clientName || 'Klien'}
+DATA KONTRAK SAAT INI:
+${JSON.stringify(contract, null, 2)}
+
+HASIL AUDIT RISIKO AI:
+${JSON.stringify(legalReview || {}, null, 2)}
+
+ATURAN:
+- Pertahankan angka komersial inti yang sudah disepakati (mis. persentase bagi hasil jika > 0), tetapi perbaiki celah risiko (tambah SLA Pause, Liability Cap, Force Majeure, grace period & denda keterlambatan, Mutual NDA minimal 2 tahun, kepemilikan IP yang selaras playbook, dan penyelesaian sengketa UU ITE / Bekasi / BANI).
+- Bahasa Indonesia profesional, kolaboratif, tanpa em-dash.
+- Kembalikan JSON MURNI dengan format WAJIB:
+{
+  "summary": "Ringkasan singkat 1-2 kalimat perubahan utama yang diterapkan AI",
+  "changes": ["Poin perbaikan 1", "Poin perbaikan 2"],
+  "contract_terms": {
+    "scope_items": "Daftar bernomor ruang lingkup & deliverables",
+    "out_of_scope_policy": "Aturan pekerjaan di luar scope / change request",
+    "rinz_responsibilities": "Daftar bernomor tanggung jawab Rinz Group",
+    "client_responsibilities": "Daftar bernomor tanggung jawab klien (termasuk klausul SLA pause bila menunggu klien)",
+    "payment_terms": "Termin pembayaran & transparansi rekonsiliasi",
+    "late_payment_policy": "Grace period & denda/penangguhan keterlambatan pembayaran",
+    "revenue_share_pct": 0,
+    "revenue_share_basis": "gross_revenue" | "net_profit",
+    "ip_ownership_mode": "client_full" | "joint_revenue_share" | "rinz_licensed",
+    "nda_duration_years": 2,
+    "termination_notice_days": 30
+  },
+  "custom_clauses": "Tambahkan klausul Liability Cap, Force Majeure, Keabsahan TTD Elektronik (UU ITE), serta Domisili Hukum Bekasi/BANI secara rapi bernomor"
+}`
+
+    const aiText = await generateGeminiText({
+      apiKey,
+      model: 'gemini-2.5-flash',
+      userParts: [{ text: prompt }],
+      temperature: 0.2,
+      jsonMode: true,
+    })
+
+    const parsed = extractJsonObject(aiText)
+    const ct = parsed.contract_terms || {}
+    const origTerms = contract.contract_terms || {}
+    res.json({
+      summary: parsed.summary || 'Pasal kontrak berhasil diperbarui sesuai standar Playbook Rinz Group.',
+      changes: Array.isArray(parsed.changes) ? parsed.changes : [],
+      contract_terms: {
+        ...origTerms,
+        scope_items: ct.scope_items || origTerms.scope_items || '',
+        out_of_scope_policy: ct.out_of_scope_policy || origTerms.out_of_scope_policy || '',
+        rinz_responsibilities: ct.rinz_responsibilities || origTerms.rinz_responsibilities || '',
+        client_responsibilities: ct.client_responsibilities || origTerms.client_responsibilities || '',
+        payment_terms: ct.payment_terms || origTerms.payment_terms || '',
+        late_payment_policy: ct.late_payment_policy || origTerms.late_payment_policy || '',
+        revenue_share_pct:
+          ct.revenue_share_pct !== undefined
+            ? Math.min(100, Math.max(0, Number(ct.revenue_share_pct) || 0))
+            : Number(origTerms.revenue_share_pct || 0),
+        revenue_share_basis: ct.revenue_share_basis === 'net_profit' ? 'net_profit' : 'gross_revenue',
+        ip_ownership_mode: ['client_full', 'joint_revenue_share', 'rinz_licensed'].includes(ct.ip_ownership_mode)
+          ? ct.ip_ownership_mode
+          : origTerms.ip_ownership_mode || 'client_full',
+        nda_duration_years: Math.max(2, Number(ct.nda_duration_years || origTerms.nda_duration_years || 2)),
+        termination_notice_days: Math.max(7, Number(ct.termination_notice_days || origTerms.termination_notice_days || 30)),
+      },
+      custom_clauses: parsed.custom_clauses || contract.custom_clauses || '',
+    })
+  } catch (error) {
+    console.error('CRM autofix contract error:', error)
+    sendError(res, error, 'Gagal memperbaiki pasal kontrak dengan AI.')
+  }
+})
+
 app.post('/api/executive-agent/learn-template', execAgentUpload.single('file'), async (req, res) => {
   try {
     const apiKey = process.env.GEMINI_API_KEY?.trim()

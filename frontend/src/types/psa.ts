@@ -105,6 +105,9 @@ export type Contract = {
   client_signer_name?: string
   client_signature_url?: string
   client_signed_at?: string | null
+  delete_requested_by?: 'rinz' | 'client' | null
+  delete_requested_at?: string | null
+  delete_reason?: string | null
   custom_clauses?: string
   contract_terms?: ContractTerms | null
   accounts?: { name: string; code: string } | null

@@ -7,18 +7,24 @@ import {
   Eraser,
   LockSimple,
   PenNib,
+  PencilSimple,
   Printer,
   ShieldCheck,
   Sparkle,
+  Trash,
   UploadSimple,
   X,
 } from '@phosphor-icons/react'
 import { formatIDR } from '../services/finance'
 import {
+  cancelContractDeletionRequest,
+  confirmContractDeletion,
   fetchContractComments,
   postContractComment,
+  requestContractDeletion,
   resolveContractRevision,
   signClientContract,
+  updateContract,
 } from '../services/psa'
 import { useMember } from '../context/MemberContext'
 import { useUI } from '../context/UIContext'
@@ -116,6 +122,7 @@ type Props = {
   initialFocus?: 'document' | 'discussion' | 'sign'
   onSigned?: (updated: Contract) => void
   onContractUpdated?: (updated: Contract) => void
+  onContractDeleted?: (contractId: string) => void
   onClose: () => void
 }
 
@@ -128,10 +135,11 @@ export function ContractDocumentView({
   initialFocus = 'document',
   onSigned,
   onContractUpdated,
+  onContractDeleted,
   onClose,
 }: Props) {
   const { profile } = useMember()
-  const { showAlert } = useUI()
+  const { showAlert, showConfirm } = useUI()
   const printRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const discussionRef = useRef<HTMLDivElement>(null)
@@ -153,11 +161,19 @@ export function ContractDocumentView({
   const [isPostingComment, setIsPostingComment] = useState(false)
   const [resolvingId, setResolvingId] = useState<string | null>(null)
 
-  // Internal AI Legal Review (Tabular Review + Fallback Clause Suggester)
+  // Internal AI Legal Review (Tabular Review + Fallback Clause Suggester + AI Auto-Fix)
   const [isReviewing, setIsReviewing] = useState(false)
+  const [isAutoFixing, setIsAutoFixing] = useState(false)
   const [legalReview, setLegalReview] = useState<LegalReviewResult | null>(null)
   const [suggestingCommentId, setSuggestingCommentId] = useState<string | null>(null)
   const [counterByCommentId, setCounterByCommentId] = useState<Record<string, CounterClauseSuggestion>>({})
+
+  // Mutual contract deletion state (requires both Rinz and Client approval)
+  const [deleteReasonInput, setDeleteReasonInput] = useState('')
+  const [isDeleteBusy, setIsDeleteBusy] = useState(false)
+
+  const mySide: 'rinz' | 'client' = profile?.appRole === 'client' ? 'client' : 'rinz'
+  const canUseDeleteFlow = profile?.appRole === 'client' || canManageRevision
 
   const terms: Required<ContractTerms> = {
     ...DEFAULT_CONTRACT_TERMS,
@@ -231,6 +247,127 @@ export function ContractDocumentView({
       await showAlert('Gagal melakukan Audit Risiko AI: ' + (err.message || 'Unknown error'), 'Error')
     } finally {
       setIsReviewing(false)
+    }
+  }
+
+  const handleAutoFixContract = async () => {
+    if (!legalReview || isSigned) return
+    const ok = await showConfirm(
+      'AI akan memperbarui pasal-pasal yang berisiko pada draf kontrak ini sesuai hasil Audit Risiko dan Playbook Rinz Group. Lanjutkan?',
+      'Perbaiki Kontrak dengan AI'
+    )
+    if (!ok) return
+    setIsAutoFixing(true)
+    try {
+      const res = await fetch(`${resolveApiBase()}/crm/autofix-contract`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientName,
+          legalReview,
+          contract: {
+            contract_number: contract.contract_number,
+            title: contract.title,
+            monthly_retainer_idr: contract.monthly_retainer_idr,
+            overage_hourly_rate_idr: contract.overage_hourly_rate_idr,
+            linked_asset: linkedAsset ? { name: linkedAsset.name, ownership_pct: linkedAsset.ownership_pct } : null,
+            contract_terms: terms,
+            custom_clauses: contract.custom_clauses || '',
+          },
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || data.message || `HTTP ${res.status}`)
+
+      const updated = await updateContract(contract.id, {
+        contract_terms: data.contract_terms,
+        custom_clauses: data.custom_clauses,
+      })
+      const merged: Contract = {
+        ...contract,
+        ...updated,
+        accounts: contract.accounts,
+        sla_policies: contract.sla_policies,
+      }
+      onContractUpdated?.(merged)
+      setLegalReview(null)
+      const changeList = Array.isArray(data.changes) && data.changes.length > 0
+        ? `\n\nPerubahan utama:\n- ${data.changes.join('\n- ')}`
+        : ''
+      await showAlert(
+        `${data.summary || 'Pasal kontrak berhasil diperbaiki oleh AI.'}${changeList}`,
+        'Kontrak Diperbarui AI'
+      )
+    } catch (err: any) {
+      await showAlert('Gagal memperbaiki kontrak dengan AI: ' + (err.message || 'Unknown error'), 'Error')
+    } finally {
+      setIsAutoFixing(false)
+    }
+  }
+
+  const handleRequestDeletion = async () => {
+    const ok = await showConfirm(
+      'Ajukan penghapusan kontrak ini? Kontrak tidak akan langsung terhapus sebelum pihak lawan menyetujuinya.',
+      'Ajukan Hapus Kontrak'
+    )
+    if (!ok) return
+    setIsDeleteBusy(true)
+    try {
+      const updated = await requestContractDeletion(contract.id, deleteReasonInput.trim())
+      const merged: Contract = {
+        ...contract,
+        ...updated,
+        accounts: contract.accounts,
+        sla_policies: contract.sla_policies,
+      }
+      setDeleteReasonInput('')
+      onContractUpdated?.(merged)
+      await showAlert(
+        `Pengajuan hapus kontrak tercatat. Menunggu persetujuan pihak ${mySide === 'rinz' ? clientName : 'Rinz Group'}.`,
+        'Menunggu Persetujuan'
+      )
+    } catch (err: any) {
+      await showAlert('Gagal mengajukan penghapusan: ' + (err.message || 'Unknown error'), 'Error')
+    } finally {
+      setIsDeleteBusy(false)
+    }
+  }
+
+  const handleCancelDeletion = async () => {
+    setIsDeleteBusy(true)
+    try {
+      const updated = await cancelContractDeletionRequest(contract.id)
+      const merged: Contract = {
+        ...contract,
+        ...updated,
+        accounts: contract.accounts,
+        sla_policies: contract.sla_policies,
+      }
+      onContractUpdated?.(merged)
+      await showAlert('Pengajuan penghapusan kontrak telah dibatalkan.', 'Dibatalkan')
+    } catch (err: any) {
+      await showAlert('Gagal membatalkan pengajuan: ' + (err.message || 'Unknown error'), 'Error')
+    } finally {
+      setIsDeleteBusy(false)
+    }
+  }
+
+  const handleConfirmDeletion = async () => {
+    const ok = await showConfirm(
+      `Anda menyetujui penghapusan permanen kontrak "${contract.title}" (${contract.contract_number})? Tindakan ini tidak dapat dibatalkan.`,
+      'Setujui & Hapus Kontrak'
+    )
+    if (!ok) return
+    setIsDeleteBusy(true)
+    try {
+      await confirmContractDeletion(contract.id)
+      await showAlert('Kedua belah pihak telah menyetujui. Kontrak berhasil dihapus permanen.', 'Kontrak Dihapus')
+      onContractDeleted?.(contract.id)
+      onClose()
+    } catch (err: any) {
+      await showAlert('Gagal menyetujui penghapusan: ' + (err.message || 'Unknown error'), 'Error')
+    } finally {
+      setIsDeleteBusy(false)
     }
   }
 
@@ -499,7 +636,7 @@ export function ContractDocumentView({
             <p className="text-[11px] text-[#4B4B52]">
               {isSigned
                 ? `Ditandatangani oleh ${contract.client_signer_name} pada ${fmtLongDate(contract.client_signed_at)}`
-                : 'Draf kolaboratif dua arah — silakan diskusikan pasal atau ajukan revisi sebelum tanda tangan'}
+                : 'Draf kolaboratif dua arah, silakan diskusikan pasal atau ajukan revisi sebelum tanda tangan'}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -545,6 +682,56 @@ export function ContractDocumentView({
 
         {/* Scrollable Body */}
         <div className="flex-1 space-y-6 overflow-y-auto bg-[#F6F6F5] p-4 sm:p-6">
+          {/* BANNER PERSETUJUAN HAPUS KONTRAK (DUA PIHAK) */}
+          {contract.delete_requested_by && (
+            <section className="mx-auto max-w-[210mm] rounded-xl border border-red-200 bg-white p-4 shadow-xs sm:p-5">
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-red-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                      Pengajuan Hapus Kontrak
+                    </span>
+                    <span className="text-xs font-bold text-[#0B0B0D]">
+                      Diajukan oleh {contract.delete_requested_by === 'rinz' ? 'Rinz Group' : clientName}
+                    </span>
+                  </div>
+                  {contract.delete_reason && (
+                    <p className="text-xs text-[#27272A]">Alasan: {contract.delete_reason}</p>
+                  )}
+                  <p className="text-[11px] text-[#4B4B52]">
+                    {contract.delete_requested_by === mySide
+                      ? `Menunggu persetujuan pihak ${mySide === 'rinz' ? clientName : 'Rinz Group'} agar kontrak terhapus permanen.`
+                      : 'Kontrak hanya akan dihapus permanen setelah Anda menyetujui pengajuan ini.'}
+                  </p>
+                </div>
+
+                {canUseDeleteFlow && (
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {contract.delete_requested_by !== mySide && (
+                      <button
+                        type="button"
+                        disabled={isDeleteBusy}
+                        onClick={() => void handleConfirmDeletion()}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-red-600 px-3.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-45"
+                      >
+                        <Trash size={14} weight="bold" aria-hidden="true" />
+                        {isDeleteBusy ? 'Memproses...' : 'Setujui & Hapus Permanen'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isDeleteBusy}
+                      onClick={() => void handleCancelDeletion()}
+                      className="inline-flex min-h-[40px] items-center rounded-lg border border-[#0B0B0D]/20 bg-white px-3.5 text-xs font-semibold text-[#0B0B0D] hover:bg-[#F6F6F5] disabled:opacity-45"
+                    >
+                      {contract.delete_requested_by === mySide ? 'Batalkan Pengajuan' : 'Tolak Pengajuan'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
           {/* INTERNAL TABULAR LEGAL REVIEW (Hanya tampil untuk manajemen Rinz Group) */}
           {canManageRevision && legalReview && (
             <section className="mx-auto max-w-[210mm] space-y-4 rounded-xl border border-[#0B0B0D]/15 bg-white p-5 shadow-xs">
@@ -629,6 +816,33 @@ export function ContractDocumentView({
                     ))}
                   </tbody>
                 </table>
+              </div>
+
+              {/* TAWARAN PERBAIKAN OTOMATIS OLEH AI */}
+              <div className="flex flex-col justify-between gap-3 rounded-lg border border-[#0B0B0D]/15 bg-[#F6F6F5] p-4 sm:flex-row sm:items-center">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#0B0B0D]">
+                    {isSigned
+                      ? 'Kontrak sudah ditandatangani dan terkunci'
+                      : 'Ingin AI bantu perbaiki pasal yang berisiko secara otomatis?'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#4B4B52]">
+                    {isSigned
+                      ? 'Perbaikan otomatis dinonaktifkan untuk kontrak sah. Buat kontrak baru atau addendum jika ingin menerapkan saran audit.'
+                      : 'AI akan menyempurnakan pasal di draf kontrak ini sesuai hasil audit dan standar Playbook Rinz Group tanpa mengubah angka komersial inti.'}
+                  </p>
+                </div>
+                {!isSigned && (
+                  <button
+                    type="button"
+                    disabled={isAutoFixing}
+                    onClick={() => void handleAutoFixContract()}
+                    className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white transition-colors hover:bg-[#27272A] disabled:opacity-45"
+                  >
+                    <PencilSimple size={14} weight="bold" aria-hidden="true" />
+                    <span>{isAutoFixing ? 'AI Memperbaiki Pasal...' : 'Perbaiki Otomatis dengan AI'}</span>
+                  </button>
+                )}
               </div>
             </section>
           )}
@@ -1261,6 +1475,36 @@ export function ContractDocumentView({
                 <span>{isSubmitting ? 'Menyimpan & Mengunci Kontrak...' : 'Sah & Tempel Tanda Tangan ke Dokumen'}</span>
               </button>
             </form>
+          )}
+
+          {/* PENGAJUAN HAPUS KONTRAK (WAJIB PERSETUJUAN DUA PIHAK) */}
+          {canUseDeleteFlow && !contract.delete_requested_by && (
+            <section className="mx-auto max-w-[210mm] rounded-xl border border-[#0B0B0D]/12 bg-white p-5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                <div className="min-w-0 flex-1 space-y-2">
+                  <h3 className="text-xs font-bold text-[#0B0B0D]">Hapus / Batalkan Kontrak (Persetujuan Dua Pihak)</h3>
+                  <p className="text-[11px] text-[#4B4B52]">
+                    Kontrak tidak bisa dihapus sepihak. Pengajuan dari {mySide === 'rinz' ? 'Rinz Group' : clientName} harus disetujui terlebih dahulu oleh pihak {mySide === 'rinz' ? clientName : 'Rinz Group'}.
+                  </p>
+                  <input
+                    type="text"
+                    value={deleteReasonInput}
+                    onChange={(e) => setDeleteReasonInput(e.target.value)}
+                    placeholder="Alasan penghapusan kontrak (opsional, mis. diganti kontrak baru)"
+                    className="min-h-[40px] w-full rounded-lg border border-[#0B0B0D]/15 bg-[#F6F6F5] px-3 text-xs text-[#0B0B0D] focus:bg-white"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={isDeleteBusy}
+                  onClick={() => void handleRequestDeletion()}
+                  className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-4 text-xs font-bold text-red-600 transition-colors hover:bg-red-50 disabled:opacity-45"
+                >
+                  <Trash size={14} weight="bold" aria-hidden="true" />
+                  <span>{isDeleteBusy ? 'Mengajukan...' : 'Ajukan Hapus Kontrak'}</span>
+                </button>
+              </div>
+            </section>
           )}
         </div>
       </div>

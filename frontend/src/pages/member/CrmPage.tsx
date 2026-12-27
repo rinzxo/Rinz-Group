@@ -881,6 +881,11 @@ export function CrmPage() {
                         {c.status}
                       </span>
                     </div>
+                    {c.delete_requested_by && (
+                      <p className="rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700">
+                        Menunggu persetujuan hapus ({c.delete_requested_by === 'rinz' ? 'diajukan Rinz' : 'diajukan Klien'})
+                      </p>
+                    )}
 
                     <div className="grid grid-cols-2 gap-2 rounded-lg bg-[#F6F6F5] p-3 text-[11px]">
                       <div>
@@ -963,6 +968,11 @@ export function CrmPage() {
                         <span className="rounded bg-[#0B0B0D] px-2 py-0.5 text-[10px] font-bold uppercase text-white">
                           {c.status}
                         </span>
+                        {c.delete_requested_by && (
+                          <span className="ml-1.5 rounded bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                            Usul Hapus
+                          </span>
+                        )}
                         <p className="mt-1 text-[11px] text-[#4B4B52]">
                           {c.start_date} s/d {c.end_date}
                         </p>
@@ -1612,6 +1622,10 @@ export function CrmPage() {
           onContractUpdated={(updated) => {
             setViewingContract(updated)
             setContracts((prev) => prev.map((x) => (x.id === updated.id ? updated : x)))
+          }}
+          onContractDeleted={(deletedId) => {
+            setViewingContract(null)
+            setContracts((prev) => prev.filter((x) => x.id !== deletedId))
           }}
           onClose={() => setViewingContract(null)}
         />
