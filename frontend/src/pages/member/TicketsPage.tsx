@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Plus, X } from '@phosphor-icons/react'
+import { Paperclip, Plus, X } from '@phosphor-icons/react'
 import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
 import {
@@ -9,7 +9,13 @@ import {
   fetchServiceCatalog,
   fetchTickets,
 } from '../../services/psa'
-import type { Account, PriorityLevel, ServiceCatalogItem, Ticket, TicketStatus } from '../../types/psa'
+import {
+  TICKET_MAX_ATTACHMENTS,
+  TICKET_MEDIA_ACCEPT,
+  uploadTicketMedia,
+  validateTicketMediaFile,
+} from '../../services/ticketMedia'
+import type { Account, PriorityLevel, ServiceCatalogItem, Ticket, TicketAttachment, TicketStatus } from '../../types/psa'
 
 export function TicketsPage() {
   const { profile } = useMember()
@@ -23,6 +29,7 @@ export function TicketsPage() {
   const [loadError, setLoadError] = useState<string | null>(null)
 
   const [isNewOpen, setIsNewOpen] = useState(false)
+  const [newTicketFiles, setNewTicketFiles] = useState<File[]>([])
   const [form, setForm] = useState({
     accountId: '',
     serviceId: '',
@@ -79,11 +86,33 @@ export function TicketsPage() {
     }
   }
 
+  const handleAddFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return
+    const next = [...newTicketFiles]
+    for (const f of Array.from(fileList)) {
+      if (next.length >= TICKET_MAX_ATTACHMENTS) {
+        await showAlert(`Maksimal ${TICKET_MAX_ATTACHMENTS} lampiran gambar/video per tiket.`, 'Batas Lampiran')
+        break
+      }
+      const check = validateTicketMediaFile(f)
+      if (!check.ok) {
+        await showAlert(check.error, 'Batas Lampiran')
+        continue
+      }
+      next.push(f)
+    }
+    setNewTicketFiles(next)
+  }
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!form.accountId || !form.title.trim()) return
     setIsSubmitting(true)
     try {
+      const uploadedAttachments: TicketAttachment[] = []
+      for (const f of newTicketFiles) {
+        uploadedAttachments.push(await uploadTicketMedia(f))
+      }
       await createValidatedTicket({
         accountId: form.accountId,
         serviceId: form.serviceId || null,
@@ -91,8 +120,10 @@ export function TicketsPage() {
         description: form.description,
         priority: form.priority,
         allowOosWithoutContract: form.allowOosWithoutContract,
+        attachments: uploadedAttachments,
       })
       setIsNewOpen(false)
+      setNewTicketFiles([])
       setForm((prev) => ({ ...prev, title: '', description: '' }))
       await loadAll()
     } catch (err: any) {
@@ -277,6 +308,50 @@ export function TicketsPage() {
               <div>
                 <label htmlFor="tkt-desc" className="mb-1 block font-semibold text-[#27272A]">Detail Permintaan</label>
                 <textarea id="tkt-desc" rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] p-3 text-sm focus:bg-white" />
+              </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#27272A]">Lampiran Gambar / Video</span>
+                  <span className="text-[10px] text-[#4B4B52]">Maks 3 file · Foto 5MB / Video 15MB</span>
+                </div>
+                <label className="flex min-h-[42px] cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#0B0B0D]/25 bg-[#F6F6F5] px-3 text-xs font-semibold text-[#0B0B0D] hover:bg-white">
+                  <Paperclip size={15} weight="bold" aria-hidden="true" />
+                  <span>
+                    {newTicketFiles.length >= TICKET_MAX_ATTACHMENTS
+                      ? 'Batas 3 lampiran tercapai'
+                      : 'Pilih Gambar / Video (JPG, PNG, MP4, WebM)'}
+                  </span>
+                  <input
+                    type="file"
+                    multiple
+                    accept={TICKET_MEDIA_ACCEPT}
+                    disabled={isSubmitting || newTicketFiles.length >= TICKET_MAX_ATTACHMENTS}
+                    onChange={(e) => {
+                      void handleAddFiles(e.target.files)
+                      e.target.value = ''
+                    }}
+                    className="hidden"
+                  />
+                </label>
+                {newTicketFiles.length > 0 && (
+                  <div className="mt-2 space-y-1.5">
+                    {newTicketFiles.map((f, idx) => (
+                      <div key={`${f.name}-${idx}`} className="flex items-center justify-between gap-2 rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] px-3 py-1.5 text-[11px]">
+                        <span className="truncate font-medium text-[#0B0B0D]">
+                          {f.name} ({(f.size / (1024 * 1024)).toFixed(1)} MB)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setNewTicketFiles((prev) => prev.filter((_, i) => i !== idx))}
+                          aria-label={`Hapus ${f.name}`}
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#4B4B52] hover:bg-white"
+                        >
+                          <X size={13} weight="bold" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
               {canAllowOos && (
                 <label className="flex items-center gap-2 font-semibold text-[#27272A]">

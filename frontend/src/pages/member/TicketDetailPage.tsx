@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { CaretLeft } from '@phosphor-icons/react'
+import { CaretLeft, Paperclip, X } from '@phosphor-icons/react'
 import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
+import { TicketMediaGrid, TicketMediaItem } from '../../components/TicketMediaBlock'
+import { TICKET_MEDIA_ACCEPT, uploadTicketMedia, validateTicketMediaFile } from '../../services/ticketMedia'
 import {
   convertTicketToMission,
   fetchTicketById,
@@ -31,6 +33,7 @@ export function TicketDetailPage() {
   const [isLoading, setIsLoading] = useState(true)
 
   const [msgText, setMsgText] = useState('')
+  const [msgFile, setMsgFile] = useState<File | null>(null)
   const [isInternalNote, setIsInternalNote] = useState(false)
   const [hoursInput, setHoursInput] = useState('1')
   const [timeNotes, setTimeNotes] = useState('')
@@ -69,18 +72,36 @@ export function TicketDetailPage() {
     }
   }
 
+  const handlePickMsgFile = async (file: File | null) => {
+    if (!file) return
+    const check = validateTicketMediaFile(file)
+    if (!check.ok) {
+      await showAlert(check.error, 'Batas Lampiran')
+      return
+    }
+    setMsgFile(file)
+  }
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!ticket || !profile || !msgText.trim()) return
+    if (!ticket || !profile || (!msgText.trim() && !msgFile)) return
     setIsBusy(true)
     try {
+      let uploaded: { url: string; type: 'image' | 'video' } | null = null
+      if (msgFile) {
+        const res = await uploadTicketMedia(msgFile)
+        uploaded = { url: res.url, type: res.type }
+      }
       await sendTicketMessage({
         ticketId: ticket.id,
         senderId: profile.id,
-        content: msgText.trim(),
+        content: msgText.trim() || (uploaded?.type === 'video' ? '[Lampiran Video]' : '[Lampiran Gambar]'),
         isInternalNote,
+        imageUrl: uploaded?.url || null,
+        attachmentType: uploaded?.type || null,
       })
       setMsgText('')
+      setMsgFile(null)
       await loadAll(ticket.id)
     } catch (err: any) {
       await showAlert('Gagal mengirim pesan: ' + err.message, 'Error')
@@ -276,6 +297,7 @@ export function TicketDetailPage() {
             <p className="mt-3 whitespace-pre-wrap rounded-lg bg-[#F6F6F5] p-3.5 text-xs leading-relaxed text-[#18181B]">
               {ticket.description || 'Tidak ada deskripsi tambahan.'}
             </p>
+            <TicketMediaGrid attachments={ticket.attachments} />
           </section>
 
           {/* TIMESHEET LOGGING */}
@@ -390,17 +412,57 @@ export function TicketDetailPage() {
                       {new Date(m.created_at).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
                     </span>
                   </div>
-                  <p className="mt-1.5 whitespace-pre-wrap text-sm text-[#18181B]">{m.content}</p>
+                  {m.content && <p className="mt-1.5 whitespace-pre-wrap text-sm text-[#18181B]">{m.content}</p>}
+                  {m.image_url && (
+                    <div className="mt-2.5 max-w-sm">
+                      <TicketMediaItem url={m.image_url} type={m.attachment_type} />
+                    </div>
+                  )}
                 </div>
               ))
             )}
           </div>
           <form onSubmit={handleSend} className="shrink-0 space-y-2 border-t border-[#0B0B0D]/10 bg-white p-4">
-            <label className="flex items-center gap-2 text-xs font-semibold text-[#27272A]">
-              <input type="checkbox" checked={isInternalNote} onChange={(e) => setIsInternalNote(e.target.checked)} className="h-4 w-4 accent-[#1E40AF]" />
-              Tandai sebagai Catatan Internal (tersembunyi dari Client Portal)
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-center gap-2 text-xs font-semibold text-[#27272A]">
+                <input type="checkbox" checked={isInternalNote} onChange={(e) => setIsInternalNote(e.target.checked)} className="h-4 w-4 accent-[#1E40AF]" />
+                Tandai sebagai Catatan Internal (tersembunyi dari Client Portal)
+              </label>
+              <span className="text-[10px] text-[#4B4B52]">Foto maks 5 MB · Video maks 15 MB</span>
+            </div>
+            {msgFile && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-[#0B0B0D]/15 bg-[#F6F6F5] px-3 py-1.5 text-xs">
+                <span className="truncate font-medium text-[#0B0B0D]">
+                  {msgFile.name} ({(msgFile.size / (1024 * 1024)).toFixed(1)} MB)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMsgFile(null)}
+                  aria-label="Hapus lampiran"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#4B4B52] hover:bg-white hover:text-[#0B0B0D]"
+                >
+                  <X size={13} weight="bold" aria-hidden="true" />
+                </button>
+              </div>
+            )}
             <div className="flex gap-2">
+              <label
+                title="Lampirkan gambar (maks 5 MB) atau video (maks 15 MB)"
+                className="flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#0B0B0D]/18 bg-white text-[#0B0B0D] transition-colors hover:bg-[#F6F6F5]"
+              >
+                <Paperclip size={18} weight="bold" aria-hidden="true" />
+                <input
+                  type="file"
+                  accept={TICKET_MEDIA_ACCEPT}
+                  disabled={isBusy}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null
+                    e.target.value = ''
+                    void handlePickMsgFile(f)
+                  }}
+                  className="hidden"
+                />
+              </label>
               <input
                 type="text"
                 value={msgText}
@@ -408,8 +470,8 @@ export function TicketDetailPage() {
                 placeholder={isInternalNote ? 'Tulis catatan internal tim...' : 'Tulis balasan ke klien...'}
                 className="min-h-[42px] min-w-0 flex-1 rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3.5 text-sm focus:bg-white"
               />
-              <button type="submit" disabled={isBusy || !msgText.trim()} className="min-h-[42px] shrink-0 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white disabled:opacity-45">
-                Kirim
+              <button type="submit" disabled={isBusy || (!msgText.trim() && !msgFile)} className="min-h-[42px] shrink-0 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white disabled:opacity-45">
+                {isBusy ? 'Mengirim...' : 'Kirim'}
               </button>
             </div>
           </form>

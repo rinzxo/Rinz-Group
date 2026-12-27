@@ -1,19 +1,28 @@
 import { useEffect, useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
-import { ChatCircleText, FileText, PenNib, SignOut } from '@phosphor-icons/react'
+import { ChatCircleText, FileText, Paperclip, PenNib, SignOut, X } from '@phosphor-icons/react'
 import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
 import { ContractDocumentView } from '../../components/ContractDocumentView'
 import { PaginationBar } from '../../components/PaginationBar'
+import { TicketMediaGrid, TicketMediaItem } from '../../components/TicketMediaBlock'
 import {
   createValidatedTicket,
   fetchContracts,
   fetchInvoices,
   fetchServiceCatalog,
+  fetchTicketMessages,
   fetchTickets,
+  sendTicketMessage,
 } from '../../services/psa'
+import {
+  TICKET_MAX_ATTACHMENTS,
+  TICKET_MEDIA_ACCEPT,
+  uploadTicketMedia,
+  validateTicketMediaFile,
+} from '../../services/ticketMedia'
 import { formatIDR } from '../../services/finance'
-import type { Contract, Invoice, ServiceCatalogItem, Ticket } from '../../types/psa'
+import type { Contract, Invoice, ServiceCatalogItem, Ticket, TicketAttachment, TicketMessage } from '../../types/psa'
 
 const PORTAL_PAGE_SIZE = 5
 
@@ -36,7 +45,16 @@ export function ClientPortalPage() {
   const [serviceId, setServiceId] = useState('')
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
+  const [ticketFiles, setTicketFiles] = useState<File[]>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
+
+  // Client Ticket Detail & Chat Modal
+  const [activeTicket, setActiveTicket] = useState<Ticket | null>(null)
+  const [ticketMsgs, setTicketMsgs] = useState<TicketMessage[]>([])
+  const [loadingMsgs, setLoadingMsgs] = useState(false)
+  const [replyText, setReplyText] = useState('')
+  const [replyFile, setReplyFile] = useState<File | null>(null)
+  const [isSendingReply, setIsSendingReply] = useState(false)
 
   useEffect(() => {
     if (profile) void loadPortal()
@@ -90,6 +108,67 @@ export function ClientPortalPage() {
   const pagedTickets = tickets.slice((ticketPage - 1) * PORTAL_PAGE_SIZE, ticketPage * PORTAL_PAGE_SIZE)
   const pagedInvoices = invoices.slice((invoicePage - 1) * PORTAL_PAGE_SIZE, invoicePage * PORTAL_PAGE_SIZE)
 
+  const handleAddTicketFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return
+    const next = [...ticketFiles]
+    for (const f of Array.from(fileList)) {
+      if (next.length >= TICKET_MAX_ATTACHMENTS) {
+        await showAlert(`Maksimal ${TICKET_MAX_ATTACHMENTS} lampiran gambar/video per tiket.`, 'Batas Lampiran')
+        break
+      }
+      const check = validateTicketMediaFile(f)
+      if (!check.ok) {
+        await showAlert(check.error, 'Batas Lampiran')
+        continue
+      }
+      next.push(f)
+    }
+    setTicketFiles(next)
+  }
+
+  const openTicketChat = async (t: Ticket) => {
+    setActiveTicket(t)
+    setReplyText('')
+    setReplyFile(null)
+    setLoadingMsgs(true)
+    try {
+      const msgs = await fetchTicketMessages(t.id)
+      setTicketMsgs(msgs)
+    } catch {
+      setTicketMsgs([])
+    } finally {
+      setLoadingMsgs(false)
+    }
+  }
+
+  const handleSendPortalReply = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!activeTicket || !profile || (!replyText.trim() && !replyFile)) return
+    setIsSendingReply(true)
+    try {
+      let uploaded: TicketAttachment | null = null
+      if (replyFile) {
+        uploaded = await uploadTicketMedia(replyFile)
+      }
+      await sendTicketMessage({
+        ticketId: activeTicket.id,
+        senderId: profile.id,
+        content: replyText.trim() || (uploaded?.type === 'video' ? '[Lampiran Video]' : '[Lampiran Gambar]'),
+        isInternalNote: false,
+        imageUrl: uploaded?.url || null,
+        attachmentType: uploaded?.type || null,
+      })
+      setReplyText('')
+      setReplyFile(null)
+      const msgs = await fetchTicketMessages(activeTicket.id)
+      setTicketMsgs(msgs)
+    } catch (err: any) {
+      await showAlert('Gagal mengirim balasan: ' + (err.message || 'Unknown error'), 'Error')
+    } finally {
+      setIsSendingReply(false)
+    }
+  }
+
   const handleSubmitTicket = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!accountId || !title.trim()) {
@@ -98,14 +177,20 @@ export function ClientPortalPage() {
     }
     setIsSubmitting(true)
     try {
+      const uploadedAttachments: TicketAttachment[] = []
+      for (const f of ticketFiles) {
+        uploadedAttachments.push(await uploadTicketMedia(f))
+      }
       await createValidatedTicket({
         accountId,
         serviceId: serviceId || null,
         title,
         description,
+        attachments: uploadedAttachments,
       })
       setTitle('')
       setDescription('')
+      setTicketFiles([])
       await showAlert('Tiket layanan berhasil dibuat dan masuk antrean SLA.', 'Terkirim')
       await loadPortal()
     } catch (err: any) {
@@ -314,12 +399,59 @@ export function ClientPortalPage() {
                   className="w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] p-3 text-sm text-[#0B0B0D] focus:bg-white"
                 />
               </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#27272A]">Lampiran Gambar / Video (Opsional)</span>
+                  <span className="text-[10px] text-[#4B4B52]">Maks 3 file · Foto 5MB / Video 15MB</span>
+                </div>
+                <label className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#0B0B0D]/25 bg-[#F6F6F5] px-3 text-xs font-semibold text-[#0B0B0D] transition-colors hover:bg-white">
+                  <Paperclip size={15} weight="bold" aria-hidden="true" />
+                  <span>
+                    {ticketFiles.length >= TICKET_MAX_ATTACHMENTS
+                      ? 'Batas 3 lampiran tercapai'
+                      : 'Pilih Gambar / Video (JPG, PNG, MP4, WebM)'}
+                  </span>
+                  <input
+                    type="file"
+                    multiple
+                    accept={TICKET_MEDIA_ACCEPT}
+                    disabled={isSubmitting || ticketFiles.length >= TICKET_MAX_ATTACHMENTS}
+                    onChange={(e) => {
+                      void handleAddTicketFiles(e.target.files)
+                      e.target.value = ''
+                    }}
+                    className="hidden"
+                  />
+                </label>
+                {ticketFiles.length > 0 && (
+                  <div className="mt-2 space-y-1.5">
+                    {ticketFiles.map((f, idx) => (
+                      <div
+                        key={`${f.name}-${idx}`}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] px-3 py-1.5 text-[11px]"
+                      >
+                        <span className="truncate font-medium text-[#0B0B0D]">
+                          {f.name} ({(f.size / (1024 * 1024)).toFixed(1)} MB)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setTicketFiles((prev) => prev.filter((_, i) => i !== idx))}
+                          aria-label={`Hapus ${f.name}`}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-[#4B4B52] hover:bg-white hover:text-[#0B0B0D]"
+                        >
+                          <X size={13} weight="bold" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
               <button
                 type="submit"
                 disabled={isSubmitting || !accountId}
                 className="min-h-[44px] w-full rounded-lg bg-[#0B0B0D] text-xs font-bold text-white transition-colors hover:bg-[#27272A] disabled:cursor-not-allowed disabled:opacity-45"
               >
-                {isSubmitting ? 'Mengirim...' : 'Kirim Tiket Layanan'}
+                {isSubmitting ? 'Mengunggah & Mengirim...' : 'Kirim Tiket Layanan'}
               </button>
             </form>
           </section>
@@ -341,25 +473,35 @@ export function ClientPortalPage() {
                   <div className="divide-y divide-[#0B0B0D]/8">
                     {pagedTickets.map((t) => {
                       const isDone = t.status === 'resolved' || t.status === 'closed'
+                      const attCount = Array.isArray(t.attachments) ? t.attachments.length : 0
                       return (
-                        <div key={t.id} className="flex flex-col justify-between gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center">
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => void openTicketChat(t)}
+                          className="flex w-full flex-col justify-between gap-2 py-3 text-left transition-colors first:pt-0 last:pb-0 hover:opacity-80 sm:flex-row sm:items-center"
+                        >
                           <div className="min-w-0">
                             <p className="break-words text-sm font-bold text-[#0B0B0D]">{t.title}</p>
                             <p className="mt-0.5 text-[11px] text-[#4B4B52]">
                               {t.ticket_number} · SLA:{' '}
                               {t.resolution_due_at ? new Date(t.resolution_due_at).toLocaleDateString('id-ID') : '-'}
+                              {attCount > 0 ? ` · ${attCount} lampiran` : ''}
                             </p>
                           </div>
-                          <span
-                            className={`w-fit shrink-0 rounded px-2.5 py-1 text-[10px] font-bold uppercase ${
-                              isDone
-                                ? 'bg-[#0B0B0D] text-white'
-                                : 'border border-[#0B0B0D]/15 bg-[#F6F6F5] text-[#0B0B0D]'
-                            }`}
-                          >
-                            {t.status.replace(/_/g, ' ')}
-                          </span>
-                        </div>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`w-fit shrink-0 rounded px-2.5 py-1 text-[10px] font-bold uppercase ${
+                                isDone
+                                  ? 'bg-[#0B0B0D] text-white'
+                                  : 'border border-[#0B0B0D]/15 bg-[#F6F6F5] text-[#0B0B0D]'
+                              }`}
+                            >
+                              {t.status.replace(/_/g, ' ')}
+                            </span>
+                            <span className="text-[11px] font-semibold text-[#0B0B0D] underline">Diskusi</span>
+                          </div>
+                        </button>
                       )
                     })}
                   </div>
@@ -444,6 +586,129 @@ export function ClientPortalPage() {
           </div>
         </div>
       </main>
+
+      {activeTicket && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Diskusi tiket ${activeTicket.ticket_number}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-5"
+          onClick={() => setActiveTicket(null)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#0B0B0D]/15 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#0B0B0D]/10 px-5 py-3.5">
+              <div className="min-w-0">
+                <p className="font-mono text-[11px] font-bold text-[#4B4B52]">{activeTicket.ticket_number}</p>
+                <h2 className="truncate text-sm font-bold text-[#0B0B0D]">{activeTicket.title}</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTicket(null)}
+                aria-label="Tutup diskusi tiket"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#0B0B0D]/15 text-[#0B0B0D] hover:bg-[#F6F6F5]"
+              >
+                <X size={16} weight="bold" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-4 overflow-y-auto bg-[#F6F6F5] p-4 sm:p-5">
+              <div className="rounded-xl border border-[#0B0B0D]/10 bg-white p-4">
+                <p className="text-[11px] font-semibold uppercase text-[#4B4B52]">Deskripsi Kendala</p>
+                <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-[#0B0B0D]">
+                  {activeTicket.description || 'Tidak ada deskripsi tambahan.'}
+                </p>
+                <TicketMediaGrid attachments={activeTicket.attachments} />
+              </div>
+
+              <div className="space-y-2.5">
+                {loadingMsgs ? (
+                  <p className="py-6 text-center text-xs text-[#4B4B52]">Memuat percakapan...</p>
+                ) : ticketMsgs.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-[#4B4B52]">Belum ada balasan. Kirim pesan atau lampiran di bawah.</p>
+                ) : (
+                  ticketMsgs.map((m) => (
+                    <div key={m.id} className="rounded-xl border border-[#0B0B0D]/10 bg-white p-3.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[#0B0B0D]">{m.employee_profiles?.name || 'Tim Rinz'}</span>
+                        <span className="text-[10px] text-[#4B4B52]">
+                          {new Date(m.created_at).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      </div>
+                      {m.content && <p className="mt-1.5 whitespace-pre-wrap text-sm text-[#18181B]">{m.content}</p>}
+                      {m.image_url && (
+                        <div className="mt-2.5 max-w-sm">
+                          <TicketMediaItem url={m.image_url} type={m.attachment_type} />
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <form onSubmit={handleSendPortalReply} className="shrink-0 space-y-2 border-t border-[#0B0B0D]/10 bg-white p-4">
+              {replyFile && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-[#0B0B0D]/15 bg-[#F6F6F5] px-3 py-1.5 text-xs">
+                  <span className="truncate font-medium text-[#0B0B0D]">
+                    {replyFile.name} ({(replyFile.size / (1024 * 1024)).toFixed(1)} MB)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setReplyFile(null)}
+                    aria-label="Hapus lampiran balasan"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded text-[#4B4B52] hover:bg-white"
+                  >
+                    <X size={13} weight="bold" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+              <div className="flex gap-2">
+                <label
+                  title="Lampirkan gambar (maks 5 MB) atau video (maks 15 MB)"
+                  className="flex h-[44px] w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[#0B0B0D]/18 bg-white text-[#0B0B0D] hover:bg-[#F6F6F5]"
+                >
+                  <Paperclip size={18} weight="bold" aria-hidden="true" />
+                  <input
+                    type="file"
+                    accept={TICKET_MEDIA_ACCEPT}
+                    disabled={isSendingReply}
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0] || null
+                      e.target.value = ''
+                      if (!f) return
+                      const check = validateTicketMediaFile(f)
+                      if (!check.ok) {
+                        await showAlert(check.error, 'Batas Lampiran')
+                        return
+                      }
+                      setReplyFile(f)
+                    }}
+                    className="hidden"
+                  />
+                </label>
+                <input
+                  type="text"
+                  value={replyText}
+                  onChange={(e) => setReplyText(e.target.value)}
+                  placeholder="Tulis balasan atau kirim foto/video..."
+                  className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white"
+                />
+                <button
+                  type="submit"
+                  disabled={isSendingReply || (!replyText.trim() && !replyFile)}
+                  className="min-h-[44px] shrink-0 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white disabled:opacity-45"
+                >
+                  {isSendingReply ? 'Mengirim...' : 'Kirim'}
+                </button>
+              </div>
+              <p className="text-[10px] text-[#4B4B52]">Mendukung gambar (maks 5 MB) dan video (maks 15 MB).</p>
+            </form>
+          </div>
+        </div>
+      )}
 
       {viewingContract && (
         <ContractDocumentView

@@ -289,6 +289,21 @@ app.post('/api/media/upload', mediaUpload.single('file'), async (req, res) => {
       ? req.body.folder.trim()
       : 'uploads'
 
+    if (folder === 'ticket-media') {
+      const mime = String(req.file.mimetype || '').toLowerCase()
+      const isImg = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(mime)
+      const isVid = ['video/mp4', 'video/webm', 'video/quicktime'].includes(mime)
+      if (!isImg && !isVid) {
+        return res.status(400).json({ error: 'Format lampiran tiket hanya mendukung gambar (JPG/PNG/WebP/GIF) atau video (MP4/WebM/MOV).' })
+      }
+      if (isImg && req.file.size > 5 * 1024 * 1024) {
+        return res.status(400).json({ error: 'Ukuran gambar maksimal 5 MB.' })
+      }
+      if (isVid && req.file.size > 15 * 1024 * 1024) {
+        return res.status(400).json({ error: 'Ukuran video maksimal 15 MB.' })
+      }
+    }
+
     const { key } = await uploadBufferToR2({
       buffer: req.file.buffer,
       contentType: req.file.mimetype,

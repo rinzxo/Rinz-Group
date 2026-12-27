@@ -346,6 +346,7 @@ export async function createValidatedTicket(params: {
   priority?: PriorityLevel | null
   divisionId?: string | null
   allowOosWithoutContract?: boolean
+  attachments?: import('../types/psa').TicketAttachment[]
 }): Promise<Ticket> {
   const { data, error } = await supabase.rpc('create_validated_ticket', {
     p_account_id: params.accountId,
@@ -357,7 +358,16 @@ export async function createValidatedTicket(params: {
     p_allow_oos_without_contract: params.allowOosWithoutContract ?? false,
   })
   if (error) throw error
-  return data as Ticket
+  const created = data as Ticket
+  if (params.attachments && params.attachments.length > 0) {
+    const { data: updated, error: attErr } = await supabase.rpc('set_ticket_attachments', {
+      p_ticket_id: created.id,
+      p_attachments: params.attachments,
+    })
+    if (attErr) throw attErr
+    return updated as Ticket
+  }
+  return created
 }
 
 export async function updateTicketStatus(
@@ -416,12 +426,16 @@ export async function sendTicketMessage(params: {
   senderId: string
   content: string
   isInternalNote: boolean
+  imageUrl?: string | null
+  attachmentType?: 'image' | 'video' | null
 }): Promise<void> {
   const { error } = await supabase.from('ticket_messages').insert([
     {
       ticket_id: params.ticketId,
       sender_id: params.senderId,
       content: params.content,
+      image_url: params.imageUrl || null,
+      attachment_type: params.attachmentType || null,
       is_internal_note: params.isInternalNote,
     },
   ])

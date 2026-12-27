@@ -127,6 +127,13 @@ export type ServiceCatalogItem = {
   is_active: boolean
 }
 
+export type TicketAttachment = {
+  url: string
+  type: 'image' | 'video'
+  name?: string
+  size?: number
+}
+
 export type Ticket = {
   id: string
   ticket_number: string
@@ -146,6 +153,7 @@ export type Ticket = {
   first_responded_at: string | null
   resolved_at: string | null
   linked_mission_id: string | null
+  attachments?: TicketAttachment[] | null
   created_at: string
   accounts?: { name: string; code: string } | null
   service_catalog?: { name: string; code: string; category: ServiceCategory } | null
@@ -159,6 +167,7 @@ export type TicketMessage = {
   sender_id: string
   content: string
   image_url?: string | null
+  attachment_type?: 'image' | 'video' | null
   is_internal_note: boolean
   created_at: string
   employee_profiles?: { name: string; app_role?: AppRole } | null
