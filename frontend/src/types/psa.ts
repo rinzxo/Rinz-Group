@@ -71,6 +71,7 @@ export type ContractTerms = {
   nda_duration_years?: number
   termination_notice_days?: number
   included_service_ids?: string[]
+  full_markdown?: string
 }
 
 export type ContractComment = {

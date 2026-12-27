@@ -134,6 +134,7 @@ export function CrmPage() {
     nda_duration_years: DEFAULT_CONTRACT_TERMS.nda_duration_years,
     termination_notice_days: DEFAULT_CONTRACT_TERMS.termination_notice_days,
     included_service_ids: [] as string[],
+    full_markdown: '',
   })
 
   // Service catalog add/edit modal
@@ -385,6 +386,7 @@ export function CrmPage() {
       nda_duration_years: DEFAULT_CONTRACT_TERMS.nda_duration_years,
       termination_notice_days: DEFAULT_CONTRACT_TERMS.termination_notice_days,
       included_service_ids: catalog.filter((s) => s.is_active).map((s) => s.id),
+      full_markdown: '',
     })
     setIsContractModalOpen(true)
   }
@@ -426,6 +428,7 @@ export function CrmPage() {
         Array.isArray(c.contract_terms?.included_service_ids) && c.contract_terms.included_service_ids.length > 0
           ? c.contract_terms.included_service_ids
           : catalog.filter((s) => s.is_active).map((s) => s.id),
+      full_markdown: c.contract_terms?.full_markdown || '',
     })
     setIsContractModalOpen(true)
   }
@@ -451,8 +454,17 @@ export function CrmPage() {
       if (!res.ok) throw new Error(data.error || data.message || `HTTP ${res.status}`)
 
       const t = data.terms || {}
+      const m = data.metadata || {}
       setConForm((prev) => ({
         ...prev,
+        contract_number: m.contract_number || prev.contract_number,
+        title: m.title || prev.title,
+        start_date: m.start_date || prev.start_date,
+        end_date: m.end_date || prev.end_date,
+        monthly_ticket_quota: m.monthly_ticket_quota !== null && m.monthly_ticket_quota !== undefined ? Number(m.monthly_ticket_quota) : prev.monthly_ticket_quota,
+        monthly_hour_quota: m.monthly_hour_quota !== null && m.monthly_hour_quota !== undefined ? Number(m.monthly_hour_quota) : prev.monthly_hour_quota,
+        monthly_retainer_idr: m.monthly_retainer_idr !== null && m.monthly_retainer_idr !== undefined ? Number(m.monthly_retainer_idr) : prev.monthly_retainer_idr,
+        overage_hourly_rate_idr: m.overage_hourly_rate_idr !== null && m.overage_hourly_rate_idr !== undefined ? Number(m.overage_hourly_rate_idr) : prev.overage_hourly_rate_idr,
         scope_items: t.scope_items || prev.scope_items,
         out_of_scope_policy: t.out_of_scope_policy || prev.out_of_scope_policy,
         rinz_responsibilities: t.rinz_responsibilities || prev.rinz_responsibilities,
@@ -465,6 +477,7 @@ export function CrmPage() {
         nda_duration_years: Number(t.nda_duration_years || prev.nda_duration_years),
         termination_notice_days: Number(t.termination_notice_days || prev.termination_notice_days),
         custom_clauses: data.custom_clauses || prev.custom_clauses,
+        full_markdown: t.full_markdown || prev.full_markdown,
       }))
       await showAlert(
         data.summary || 'Template berhasil dipelajari AI dan seluruh pasal kontrak telah diisi otomatis.',
@@ -497,6 +510,7 @@ export function CrmPage() {
       nda_duration_years: Math.max(1, Number(conForm.nda_duration_years) || 2),
       termination_notice_days: Math.max(7, Number(conForm.termination_notice_days) || 30),
       included_service_ids: conForm.included_service_ids,
+      full_markdown: conForm.full_markdown.trim(),
     }
     try {
       if (editingContractId) {
@@ -1437,6 +1451,35 @@ export function CrmPage() {
                     className="hidden"
                   />
                 </label>
+              </div>
+
+              {/* NASKAH LENGKAP SEMUA PASAL (MARKDOWN UTUH) */}
+              <div className="space-y-1.5 rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="con-full-md" className="font-bold text-[#0B0B0D]">
+                    Naskah Lengkap Semua Pasal (Markdown Utuh · Opsional)
+                  </label>
+                  {conForm.full_markdown.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setConForm({ ...conForm, full_markdown: '' })}
+                      className="text-[11px] font-semibold text-red-600 hover:underline"
+                    >
+                      Hapus (Pakai 6 Bab Standar)
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] text-[#4B4B52]">
+                  Otomatis terisi penuh saat upload .md/.docx/.pdf atau tempel langsung naskah Pasal 1 s/d selesai agar tampil 100% utuh di dokumen A4 klien.
+                </p>
+                <textarea
+                  id="con-full-md"
+                  rows={conForm.full_markdown.trim() ? 6 : 2}
+                  value={conForm.full_markdown}
+                  onChange={(e) => setConForm({ ...conForm, full_markdown: e.target.value })}
+                  placeholder="Kosongkan untuk memakai format 6 Bab standar, atau tempel / upload naskah lengkap seluruh pasal (## PASAL 1, ## PASAL 2, dst.)..."
+                  className="w-full rounded-lg border border-[#0B0B0D]/15 bg-white p-2.5 font-mono text-[11px] leading-relaxed text-[#0B0B0D]"
+                />
               </div>
 
               <div>

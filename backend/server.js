@@ -1370,23 +1370,41 @@ app.post('/api/crm/learn-contract-template', execAgentUpload.single('file'), asy
     }
 
     const parts = []
+    let verbatimMarkdown = ''
     if (req.file) {
       const parsedFile = fileToGeminiPart(req.file)
       if (parsedFile.error) return res.status(400).json({ error: parsedFile.error })
       parts.push(parsedFile.part)
+      const lowerName = String(req.file.originalname || '').toLowerCase()
+      if (lowerName.endsWith('.md') || lowerName.endsWith('.markdown') || lowerName.endsWith('.txt')) {
+        verbatimMarkdown = parsedFile.text || ''
+      } else if (parsedFile.text) {
+        verbatimMarkdown = parsedFile.text
+      }
     }
     if (rawText) {
-      parts.push({ text: `Teks tambahan:\n${rawText.slice(0, 12000)}` })
+      parts.push({ text: `Teks tambahan:\n${rawText.slice(0, 24000)}` })
+      if (!verbatimMarkdown) verbatimMarkdown = rawText
     }
 
     parts.push({
       text: `Pelajari dokumen kontrak / perjanjian kerja sama di atas secara menyeluruh dengan mengacu pada standar legal Rinz Group berikut:
 ${RINZ_LEGAL_PLAYBOOK_SUMMARY}
 
-Ekstrak formula pasalnya ke dalam JSON MURNI agar CRM Rinz Group dapat langsung memakainya sebagai kontrak kemitraan dua arah yang jelas dan seimbang.
+Ekstrak metadata & seluruh pasalnya ke dalam JSON MURNI agar CRM Rinz Group dapat langsung memakainya tanpa kehilangan satu pasal pun.
 Format JSON WAJIB:
 {
   "summary": "Ringkasan 1 kalimat hal penting yang dipelajari dari template ini",
+  "metadata": {
+    "contract_number": "Nomor surat/kontrak jika tertulis di dokumen (kosongkan jika tidak ada)",
+    "title": "Judul perjanjian/kontrak yang ringkas dan jelas (kosongkan jika tidak ada)",
+    "start_date": "YYYY-MM-DD tanggal mulai efektif jika tertulis (kosongkan jika tidak ada)",
+    "end_date": "YYYY-MM-DD tanggal berakhir jika tertulis (kosongkan jika tidak ada)",
+    "monthly_ticket_quota": null,
+    "monthly_hour_quota": null,
+    "monthly_retainer_idr": null,
+    "overage_hourly_rate_idr": null
+  },
   "scope_items": "Daftar bernomor ruang lingkup & deliverables utama dari template",
   "out_of_scope_policy": "Aturan pekerjaan di luar scope / addendum",
   "rinz_responsibilities": "Daftar bernomor tanggung jawab & komitmen Pihak Pertama (Rinz Group)",
@@ -1398,7 +1416,8 @@ Format JSON WAJIB:
   "ip_ownership_mode": "client_full" | "joint_revenue_share" | "rinz_licensed",
   "nda_duration_years": 2,
   "termination_notice_days": 30,
-  "custom_clauses": "Pasal penting lain dari dokumen template yang tidak tercakup di atas (kosongkan jika tidak ada)"
+  "custom_clauses": "Ringkasan pasal khusus lain (buyout, handover, liability cap, saksi, dll.)",
+  "full_markdown": "${verbatimMarkdown ? '' : 'Transkripsi LENGKAP seluruh pasal dokumen (Pasal 1 sampai selesai) dalam format Markdown rapi tanpa meringkas atau menghapus pasal mana pun'}"
 }`,
     })
 
@@ -1411,8 +1430,20 @@ Format JSON WAJIB:
     })
 
     const parsed = extractJsonObject(aiText)
+    const meta = parsed.metadata && typeof parsed.metadata === 'object' ? parsed.metadata : {}
+    const fullMarkdown = (verbatimMarkdown || parsed.full_markdown || '').trim()
     res.json({
-      summary: parsed.summary || 'Template kontrak berhasil dipelajari.',
+      summary: parsed.summary || 'Template kontrak berhasil dipelajari lengkap dengan seluruh pasalnya.',
+      metadata: {
+        contract_number: typeof meta.contract_number === 'string' ? meta.contract_number.trim() : '',
+        title: typeof meta.title === 'string' ? meta.title.trim() : '',
+        start_date: typeof meta.start_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(meta.start_date.trim()) ? meta.start_date.trim() : '',
+        end_date: typeof meta.end_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(meta.end_date.trim()) ? meta.end_date.trim() : '',
+        monthly_ticket_quota: meta.monthly_ticket_quota !== null && meta.monthly_ticket_quota !== undefined && !Number.isNaN(Number(meta.monthly_ticket_quota)) ? Number(meta.monthly_ticket_quota) : null,
+        monthly_hour_quota: meta.monthly_hour_quota !== null && meta.monthly_hour_quota !== undefined && !Number.isNaN(Number(meta.monthly_hour_quota)) ? Number(meta.monthly_hour_quota) : null,
+        monthly_retainer_idr: meta.monthly_retainer_idr !== null && meta.monthly_retainer_idr !== undefined && !Number.isNaN(Number(meta.monthly_retainer_idr)) ? Number(meta.monthly_retainer_idr) : null,
+        overage_hourly_rate_idr: meta.overage_hourly_rate_idr !== null && meta.overage_hourly_rate_idr !== undefined && !Number.isNaN(Number(meta.overage_hourly_rate_idr)) ? Number(meta.overage_hourly_rate_idr) : null,
+      },
       terms: {
         scope_items: parsed.scope_items || '',
         out_of_scope_policy: parsed.out_of_scope_policy || '',
@@ -1427,6 +1458,7 @@ Format JSON WAJIB:
           : 'client_full',
         nda_duration_years: Math.max(1, Number(parsed.nda_duration_years || 2)),
         termination_notice_days: Math.max(7, Number(parsed.termination_notice_days || 30)),
+        full_markdown: fullMarkdown,
       },
       custom_clauses: parsed.custom_clauses || '',
     })

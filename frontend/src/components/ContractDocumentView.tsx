@@ -50,6 +50,7 @@ export const DEFAULT_CONTRACT_TERMS: Required<ContractTerms> = {
   nda_duration_years: 2,
   termination_notice_days: 30,
   included_service_ids: [],
+  full_markdown: '',
 }
 
 const REVISION_FIELD_OPTIONS = [
@@ -83,6 +84,238 @@ function fmtLongDate(dateStr?: string | null): string {
   const d = dateStr ? new Date(dateStr) : new Date()
   if (Number.isNaN(d.getTime())) return String(dateStr || '')
   return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
+}
+
+function cleanLatexFormula(raw: string): string {
+  return raw
+    .replace(/\\text\{([^}]*)\}/g, '$1')
+    .replace(/\\max\\Big\(/g, 'max(')
+    .replace(/\\Big\)/g, ')')
+    .replace(/\\;/g, ' ')
+    .replace(/\\times/g, '×')
+    .replace(/\\cdot/g, '·')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function renderInlineMd(text: string): React.ReactNode[] {
+  const tokens: React.ReactNode[] = []
+  const re = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g
+  let last = 0
+  let match: RegExpExecArray | null
+  let k = 0
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > last) tokens.push(text.slice(last, match.index))
+    const tok = match[0]
+    if (tok.startsWith('**')) {
+      tokens.push(<strong key={k++}>{tok.slice(2, -2)}</strong>)
+    } else if (tok.startsWith('*')) {
+      tokens.push(<em key={k++}>{tok.slice(1, -1)}</em>)
+    } else if (tok.startsWith('`')) {
+      tokens.push(
+        <span key={k++} style={{ fontFamily: 'monospace', fontSize: '12.5px' }}>
+          {tok.slice(1, -1)}
+        </span>
+      )
+    }
+    last = re.lastIndex
+  }
+  if (last < text.length) tokens.push(text.slice(last))
+  return tokens
+}
+
+function LegalMarkdownBody({ markdown }: { markdown: string }) {
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n')
+  const blocks: React.ReactNode[] = []
+  let i = 0
+  let key = 0
+
+  // Skip leading duplicate title/kop lines if they mirror our official Rinz Group Kop Surat
+  while (i < lines.length) {
+    const t = lines[i].trim()
+    if (
+      !t ||
+      t === '---' ||
+      /^#\s+PERJANJIAN/i.test(t) ||
+      /^\*\*RINZ GROUP\*\*/i.test(t) ||
+      /^Jl\.\s*Baru Perjuangan/i.test(t) ||
+      /^E\s*:\s*contact\.rinzgroup/i.test(t) ||
+      /^\*\*NOMOR\s*:/i.test(t)
+    ) {
+      i++
+      continue
+    }
+    break
+  }
+
+  while (i < lines.length) {
+    const raw = lines[i]
+    const trimmed = raw.trim()
+
+    if (!trimmed) {
+      i++
+      continue
+    }
+
+    // Skip duplicate signature table (official live signature block is rendered right below)
+    if (trimmed.startsWith('|') && /PIHAK PERTAMA/i.test(trimmed) && /PIHAK KEDUA/i.test(trimmed)) {
+      while (i < lines.length && lines[i].trim().startsWith('|')) i++
+      continue
+    }
+
+    if (trimmed === '---' || trimmed === '***') {
+      blocks.push(<hr key={key++} style={{ border: 0, borderTop: '1px solid #D4D4D8', margin: '18px 0' }} />)
+      i++
+      continue
+    }
+
+    if (trimmed.startsWith('$$')) {
+      let formula = trimmed.slice(2)
+      if (formula.endsWith('$$')) {
+        formula = formula.slice(0, -2)
+      } else {
+        i++
+        while (i < lines.length && !lines[i].trim().endsWith('$$')) {
+          formula += ' ' + lines[i].trim()
+          i++
+        }
+        if (i < lines.length) formula += ' ' + lines[i].trim().slice(0, -2)
+      }
+      blocks.push(
+        <div
+          key={key++}
+          style={{
+            margin: '10px 0 12px 0',
+            padding: '10px 14px',
+            border: '1px solid #D4D4D8',
+            backgroundColor: '#F9F9F9',
+            fontWeight: 700,
+            fontSize: '13px',
+            textAlign: 'center',
+          }}
+        >
+          {cleanLatexFormula(formula)}
+        </div>
+      )
+      i++
+      continue
+    }
+
+    if (trimmed.startsWith('## ')) {
+      blocks.push(
+        <div key={key++} style={{ textAlign: 'center', margin: '22px 0 10px 0' }}>
+          <div style={{ fontSize: '13.5px', fontWeight: 800, letterSpacing: '0.02em' }}>
+            {renderInlineMd(trimmed.slice(3).trim())}
+          </div>
+        </div>
+      )
+      i++
+      continue
+    }
+
+    if (trimmed.startsWith('### ')) {
+      blocks.push(
+        <p key={key++} style={{ fontSize: '13.5px', fontWeight: 800, margin: '18px 0 8px 0', textTransform: 'uppercase' }}>
+          {renderInlineMd(trimmed.slice(4).trim())}
+        </p>
+      )
+      i++
+      continue
+    }
+
+    if (trimmed.startsWith('>')) {
+      const quoteLines: string[] = []
+      while (i < lines.length && lines[i].trim().startsWith('>')) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ''))
+        i++
+      }
+      blocks.push(
+        <div
+          key={key++}
+          style={{
+            margin: '10px 0 12px 0',
+            padding: '10px 14px',
+            borderLeft: '3px solid #000000',
+            backgroundColor: '#F9F9F9',
+            fontSize: '13px',
+            textAlign: 'justify',
+          }}
+        >
+          {quoteLines.map((ql, idx) => (
+            <p key={idx} style={{ margin: idx === 0 ? 0 : '4px 0 0 0' }}>
+              {renderInlineMd(ql)}
+            </p>
+          ))}
+        </div>
+      )
+      continue
+    }
+
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: Array<{ num: string; text: string; sub: string[] }> = []
+      while (i < lines.length) {
+        const cur = lines[i].trim()
+        const m = cur.match(/^(\d+)\.\s+(.*)$/)
+        if (m) {
+          items.push({ num: m[1], text: m[2], sub: [] })
+          i++
+          continue
+        }
+        if ((cur.startsWith('- ') || cur.startsWith('* ')) && items.length > 0) {
+          items[items.length - 1].sub.push(cur.slice(2).trim())
+          i++
+          continue
+        }
+        break
+      }
+      blocks.push(
+        <ol key={key++} style={{ paddingLeft: '22px', margin: '0 0 12px 0', listStyleType: 'decimal' }}>
+          {items.map((it, idx) => (
+            <li key={idx} value={Number(it.num)} style={{ marginBottom: '7px', textAlign: 'justify' }}>
+              <span>{renderInlineMd(it.text)}</span>
+              {it.sub.length > 0 && (
+                <ul style={{ paddingLeft: '20px', marginTop: '5px', listStyleType: 'disc' }}>
+                  {it.sub.map((s, si) => (
+                    <li key={si} style={{ marginBottom: '4px', textAlign: 'justify' }}>
+                      {renderInlineMd(s)}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ol>
+      )
+      continue
+    }
+
+    if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+      const bullets: string[] = []
+      while (i < lines.length && (lines[i].trim().startsWith('- ') || lines[i].trim().startsWith('* '))) {
+        bullets.push(lines[i].trim().slice(2).trim())
+        i++
+      }
+      blocks.push(
+        <ul key={key++} style={{ paddingLeft: '22px', margin: '0 0 12px 0', listStyleType: 'disc' }}>
+          {bullets.map((b, bi) => (
+            <li key={bi} style={{ marginBottom: '5px', textAlign: 'justify' }}>
+              {renderInlineMd(b)}
+            </li>
+          ))}
+        </ul>
+      )
+      continue
+    }
+
+    blocks.push(
+      <p key={key++} style={{ textAlign: 'justify', margin: '0 0 10px 0' }}>
+        {renderInlineMd(trimmed)}
+      </p>
+    )
+    i++
+  }
+
+  return <div>{blocks}</div>
 }
 
 function resolveApiBase(): string {
@@ -921,6 +1154,10 @@ export function ContractDocumentView({
               </p>
             </div>
 
+            {terms.full_markdown && terms.full_markdown.trim().length > 0 ? (
+              <LegalMarkdownBody markdown={terms.full_markdown} />
+            ) : (
+              <>
             <p style={{ marginBottom: '14px' }}>Salam Sinergi, Salam Perubahan,</p>
 
             {/* BAB 1 */}
@@ -1085,6 +1322,8 @@ export function ContractDocumentView({
                 <br />
                 {contract.custom_clauses}
               </div>
+            )}
+              </>
             )}
 
             {/* PENUTUP & TANDA TANGAN DUA PIHAK */}
