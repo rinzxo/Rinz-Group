@@ -6,6 +6,11 @@ import webpush from 'web-push'
 import zlib from 'node:zlib'
 import { GoogleGenAI } from '@google/genai'
 import { parseJagoPdfBuffer } from './services/jagoPdfParser.js'
+import {
+  RINZ_LEGAL_PLAYBOOK_SUMMARY,
+  buildRevisionCounterPrompt,
+  buildTabularReviewPrompt,
+} from './services/legalPlaybook.js'
 import { cloudinaryConfig, createCloudinarySignature, getCloudinaryPublicConfig, hasCloudinaryConfig } from './cloudinary.js'
 import { hasFirebaseConfig, messaging, missingFirebaseEnv } from './firebase.js'
 import { getObjectFromR2, hasR2Config, headObjectInR2, missingR2Env, putExactKeyToR2, r2Config, uploadBufferToR2 } from './r2.js'
@@ -1167,6 +1172,7 @@ ATURAN WAJIB:
 2. Untuk semua perintah yang sifatnya membaca/bertanya/riset, jawab langsung secara ringkas & akurat dengan "proposed_action": null.
 3. Untuk semua perintah yang sifatnya EKSEKUSI/MENULIS (delegasi misi/tugas, buat kontrak klien, buat dokumen resmi/surat/MOU/memo/SP, broadcast pengumuman, jadwalkan agenda kalender, atur jam kerja / tambah atau hapus tanggal libur hari merah, atau ajukan proposal Board), WAJIB isi "proposed_action" agar ${directorFirstName} dapat meninjau & klik "Setujui & Eksekusi". Jangan pernah mengklaim aksi sudah dieksekusi sebelum disetujui.
 4. Jika diminta membuat dokumen/kontrak:
+   - Patuhi STANDAR LEGAL PLAYBOOK RINZ GROUP (Hukum Indonesia KUHPerdata & UU ITE, Mutual NDA, pembagian tanggung jawab dua arah, termin pembayaran & konsekuensi telat bayar jelas, tanpa unlimited liability).
    - Jika ada template di Pustaka Template Dokumen yang cocok, TIRU 100% struktur HTML/CSS, format penomoran, kop surat, gaya bahasa hukum, dan blok tanda tangannya.
    - Jika belum ada template yang cocok, buat dokumen HTML A4 print-ready profesional ber-kop resmi RINZ GROUP (putih bersih, font serif/sans rapi, nomor surat, pasal terstruktur, blok tanda tangan Direktur Umum).
 5. Jawaban di field "reply" harus enak dibacakan via suara (maksimal 2-4 kalimat padat dan informatif, tanpa markdown bintang/simbol berlebihan).
@@ -1335,7 +1341,10 @@ app.post('/api/crm/learn-contract-template', execAgentUpload.single('file'), asy
     }
 
     parts.push({
-      text: `Pelajari dokumen kontrak / perjanjian kerja sama di atas secara menyeluruh, lalu ekstrak formula pasalnya ke dalam JSON MURNI agar CRM Rinz Group dapat langsung memakainya sebagai kontrak kemitraan dua arah yang jelas dan seimbang.
+      text: `Pelajari dokumen kontrak / perjanjian kerja sama di atas secara menyeluruh dengan mengacu pada standar legal Rinz Group berikut:
+${RINZ_LEGAL_PLAYBOOK_SUMMARY}
+
+Ekstrak formula pasalnya ke dalam JSON MURNI agar CRM Rinz Group dapat langsung memakainya sebagai kontrak kemitraan dua arah yang jelas dan seimbang.
 Format JSON WAJIB:
 {
   "summary": "Ringkasan 1 kalimat hal penting yang dipelajari dari template ini",
@@ -1385,6 +1394,103 @@ Format JSON WAJIB:
   } catch (error) {
     console.error('CRM learn contract template error:', error)
     sendError(res, error, 'Gagal mempelajari template kontrak.')
+  }
+})
+
+app.post('/api/crm/review-contract', execAgentUpload.single('file'), async (req, res) => {
+  try {
+    const apiKey = process.env.GEMINI_API_KEY?.trim()
+    if (!apiKey) {
+      return res.status(500).json({ error: 'GEMINI_API_KEY belum dikonfigurasi di server.' })
+    }
+    const clientName = typeof req.body?.clientName === 'string' ? req.body.clientName.trim() : 'Klien'
+    let contractText = typeof req.body?.contractText === 'string' ? req.body.contractText.trim() : ''
+
+    if (!contractText && req.body?.contract) {
+      const c = typeof req.body.contract === 'string' ? JSON.parse(req.body.contract) : req.body.contract
+      contractText = JSON.stringify(c, null, 2)
+    }
+
+    const parts = []
+    if (req.file) {
+      const lowerName = String(req.file.originalname || '').toLowerCase()
+      const isDocx =
+        lowerName.endsWith('.docx') ||
+        req.file.mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      if (isDocx) {
+        contractText = extractDocxText(req.file.buffer)
+      } else {
+        parts.push({
+          inlineData: {
+            mimeType: req.file.mimetype || 'application/pdf',
+            data: req.file.buffer.toString('base64'),
+          },
+        })
+      }
+    }
+
+    if (!contractText && parts.length === 0) {
+      return res.status(400).json({ error: 'Data kontrak atau file dokumen wajib diisi untuk audit risiko.' })
+    }
+
+    parts.push({ text: buildTabularReviewPrompt({ contractText, clientName }) })
+    const aiText = await generateGeminiText({
+      apiKey,
+      model: 'gemini-2.5-flash',
+      userParts: parts,
+      temperature: 0.2,
+      jsonMode: true,
+    })
+
+    const parsed = extractJsonObject(aiText)
+    res.json({
+      overall_risk: ['low', 'medium', 'high'].includes(parsed.overall_risk) ? parsed.overall_risk : 'medium',
+      business_summary: parsed.business_summary || '',
+      missing_clauses: Array.isArray(parsed.missing_clauses) ? parsed.missing_clauses : [],
+      rows: Array.isArray(parsed.rows) ? parsed.rows : [],
+    })
+  } catch (error) {
+    console.error('CRM review contract error:', error)
+    sendError(res, error, 'Gagal melakukan audit risiko kontrak.')
+  }
+})
+
+app.post('/api/crm/suggest-counter-clause', async (req, res) => {
+  try {
+    const apiKey = process.env.GEMINI_API_KEY?.trim()
+    if (!apiKey) {
+      return res.status(500).json({ error: 'GEMINI_API_KEY belum dikonfigurasi di server.' })
+    }
+    const { contract, clientName, sectionRef, clientMessage, proposedValue } = req.body || {}
+    if (!clientMessage) {
+      return res.status(400).json({ error: 'Catatan revisi klien wajib diisi.' })
+    }
+    const prompt = buildRevisionCounterPrompt({
+      contractText: typeof contract === 'string' ? contract : JSON.stringify(contract || {}, null, 2),
+      clientName,
+      sectionRef,
+      clientMessage,
+      proposedValue,
+    })
+    const aiText = await generateGeminiText({
+      apiKey,
+      model: 'gemini-2.5-flash',
+      userParts: [{ text: prompt }],
+      temperature: 0.25,
+      jsonMode: true,
+    })
+    const parsed = extractJsonObject(aiText)
+    res.json({
+      risk_level: ['aman', 'negosiasi', 'risiko_tinggi'].includes(parsed.risk_level)
+        ? parsed.risk_level
+        : 'negosiasi',
+      negotiation_note: parsed.negotiation_note || '',
+      suggested_reply: parsed.suggested_reply || '',
+      fallback_clause: parsed.fallback_clause || '',
+    })
+  } catch (error) {
+    console.error('CRM suggest counter clause error:', error)
+    sendError(res, error, 'Gagal menyusun saran fallback clause.')
   }
 })
 

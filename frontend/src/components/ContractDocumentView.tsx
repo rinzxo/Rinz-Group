@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Capacitor } from '@capacitor/core'
 import {
   ChatCircleText,
   Check,
@@ -7,6 +8,8 @@ import {
   LockSimple,
   PenNib,
   Printer,
+  ShieldCheck,
+  Sparkle,
   UploadSimple,
   X,
 } from '@phosphor-icons/react'
@@ -75,6 +78,35 @@ function fmtLongDate(dateStr?: string | null): string {
   return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
 }
 
+function resolveApiBase(): string {
+  const isLocalHost =
+    typeof window !== 'undefined' &&
+    !Capacitor.isNativePlatform() &&
+    (window.location.hostname === 'localhost' || window.location.hostname.endsWith('.localhost'))
+  const defaultApi = isLocalHost ? 'http://localhost:4000/api' : 'https://api.rinzgroup.biz.id/api'
+  const raw = (import.meta.env.VITE_API_BASE_URL || defaultApi).replace(/\/$/, '')
+  return raw.endsWith('/api') ? raw : `${raw}/api`
+}
+
+type LegalReviewResult = {
+  overall_risk: 'low' | 'medium' | 'high'
+  business_summary: string
+  missing_clauses: string[]
+  rows: Array<{
+    clause: string
+    status: 'aman' | 'negosiasi' | 'risiko_tinggi'
+    finding: string
+    fallback_suggestion: string
+  }>
+}
+
+type CounterClauseSuggestion = {
+  risk_level: 'aman' | 'negosiasi' | 'risiko_tinggi'
+  negotiation_note: string
+  suggested_reply: string
+  fallback_clause: string
+}
+
 type Props = {
   contract: Contract
   clientName: string
@@ -121,6 +153,12 @@ export function ContractDocumentView({
   const [isPostingComment, setIsPostingComment] = useState(false)
   const [resolvingId, setResolvingId] = useState<string | null>(null)
 
+  // Internal AI Legal Review (Tabular Review + Fallback Clause Suggester)
+  const [isReviewing, setIsReviewing] = useState(false)
+  const [legalReview, setLegalReview] = useState<LegalReviewResult | null>(null)
+  const [suggestingCommentId, setSuggestingCommentId] = useState<string | null>(null)
+  const [counterByCommentId, setCounterByCommentId] = useState<Record<string, CounterClauseSuggestion>>({})
+
   const terms: Required<ContractTerms> = {
     ...DEFAULT_CONTRACT_TERMS,
     ...(contract.contract_terms || {}),
@@ -162,6 +200,67 @@ export function ContractDocumentView({
     }, 120)
     return () => clearTimeout(t)
   }, [initialFocus])
+
+  const handleRunLegalReview = async () => {
+    setIsReviewing(true)
+    try {
+      const res = await fetch(`${resolveApiBase()}/crm/review-contract`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientName,
+          contract: {
+            contract_number: contract.contract_number,
+            title: contract.title,
+            start_date: contract.start_date,
+            end_date: contract.end_date,
+            monthly_ticket_quota: contract.monthly_ticket_quota,
+            monthly_hour_quota: contract.monthly_hour_quota,
+            monthly_retainer_idr: contract.monthly_retainer_idr,
+            overage_hourly_rate_idr: contract.overage_hourly_rate_idr,
+            linked_asset: linkedAsset ? { name: linkedAsset.name, ownership_pct: linkedAsset.ownership_pct } : null,
+            contract_terms: terms,
+            custom_clauses: contract.custom_clauses || '',
+          },
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || data.message || `HTTP ${res.status}`)
+      setLegalReview(data as LegalReviewResult)
+    } catch (err: any) {
+      await showAlert('Gagal melakukan Audit Risiko AI: ' + (err.message || 'Unknown error'), 'Error')
+    } finally {
+      setIsReviewing(false)
+    }
+  }
+
+  const handleSuggestCounter = async (c: ContractComment) => {
+    setSuggestingCommentId(c.id)
+    try {
+      const res = await fetch(`${resolveApiBase()}/crm/suggest-counter-clause`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientName,
+          sectionRef: c.section_ref,
+          clientMessage: c.message,
+          proposedValue: c.proposed_value || '',
+          contract: {
+            title: contract.title,
+            monthly_retainer_idr: contract.monthly_retainer_idr,
+            contract_terms: terms,
+          },
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || data.message || `HTTP ${res.status}`)
+      setCounterByCommentId((prev) => ({ ...prev, [c.id]: data as CounterClauseSuggestion }))
+    } catch (err: any) {
+      await showAlert('Gagal menyusun saran fallback AI: ' + (err.message || 'Unknown error'), 'Error')
+    } finally {
+      setSuggestingCommentId(null)
+    }
+  }
 
   const handlePostComment = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -404,6 +503,17 @@ export function ContractDocumentView({
             </p>
           </div>
           <div className="flex items-center gap-2">
+            {canManageRevision && (
+              <button
+                type="button"
+                disabled={isReviewing}
+                onClick={() => void handleRunLegalReview()}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#0B0B0D]/20 bg-white px-3 text-xs font-bold text-[#0B0B0D] hover:bg-[#F6F6F5] disabled:opacity-45"
+              >
+                <ShieldCheck size={15} weight="bold" aria-hidden="true" />
+                {isReviewing ? 'Mengaudit...' : 'Audit Risiko AI'}
+              </button>
+            )}
             {!isSigned && (
               <button
                 type="button"
@@ -435,6 +545,94 @@ export function ContractDocumentView({
 
         {/* Scrollable Body */}
         <div className="flex-1 space-y-6 overflow-y-auto bg-[#F6F6F5] p-4 sm:p-6">
+          {/* INTERNAL TABULAR LEGAL REVIEW (Hanya tampil untuk manajemen Rinz Group) */}
+          {canManageRevision && legalReview && (
+            <section className="mx-auto max-w-[210mm] space-y-4 rounded-xl border border-[#0B0B0D]/15 bg-white p-5 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#0B0B0D]/10 pb-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck size={17} weight="bold" className="text-[#0B0B0D]" aria-hidden="true" />
+                  <h3 className="text-sm font-bold text-[#0B0B0D]">Audit Risiko Kontrak (Tabular Review · Internal)</h3>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`rounded px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                      legalReview.overall_risk === 'high'
+                        ? 'bg-red-600 text-white'
+                        : legalReview.overall_risk === 'medium'
+                        ? 'bg-[#0B0B0D] text-white'
+                        : 'bg-[#F6F6F5] text-[#0B0B0D] border border-[#0B0B0D]/15'
+                    }`}
+                  >
+                    Risiko: {legalReview.overall_risk}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setLegalReview(null)}
+                    aria-label="Tutup hasil audit"
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-[#4B4B52] hover:bg-[#F6F6F5]"
+                  >
+                    <X size={14} weight="bold" />
+                  </button>
+                </div>
+              </div>
+
+              {legalReview.business_summary && (
+                <p className="text-xs leading-relaxed text-[#0B0B0D]">{legalReview.business_summary}</p>
+              )}
+
+              {legalReview.missing_clauses.length > 0 && (
+                <div className="rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] p-3 text-xs">
+                  <span className="font-bold text-[#0B0B0D]">Klausul Disarankan untuk Ditambahkan:</span>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {legalReview.missing_clauses.map((mc, i) => (
+                      <span
+                        key={i}
+                        className="rounded-md border border-[#0B0B0D]/15 bg-white px-2 py-0.5 text-[11px] font-medium text-[#0B0B0D]"
+                      >
+                        {mc}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="overflow-x-auto rounded-lg border border-[#0B0B0D]/10">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-[#0B0B0D]/10 bg-[#F6F6F5] text-[10px] font-bold uppercase text-[#4B4B52]">
+                    <tr>
+                      <th className="px-3 py-2">Pasal</th>
+                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Temuan</th>
+                      <th className="px-3 py-2">Saran Fallback</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#0B0B0D]/8">
+                    {legalReview.rows.map((row, idx) => (
+                      <tr key={idx}>
+                        <td className="px-3 py-2.5 align-top font-bold text-[#0B0B0D]">{row.clause}</td>
+                        <td className="px-3 py-2.5 align-top whitespace-nowrap">
+                          <span
+                            className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              row.status === 'risiko_tinggi'
+                                ? 'bg-red-600 text-white'
+                                : row.status === 'negosiasi'
+                                ? 'bg-[#0B0B0D] text-white'
+                                : 'bg-[#F6F6F5] text-[#0B0B0D]'
+                            }`}
+                          >
+                            {row.status.replace('_', ' ')}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 align-top text-[#27272A]">{row.finding}</td>
+                        <td className="px-3 py-2.5 align-top text-[#4B4B52]">{row.fallback_suggestion}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
           {/* A4 PAPER: 6-CHAPTER COLLABORATIVE RINZ GROUP FORMAT */}
           <div
             ref={printRef}
@@ -809,24 +1007,68 @@ export function ContractDocumentView({
                       </div>
                     )}
 
-                    {canManageRevision && !isSigned && c.status === 'open' && c.proposed_field && c.proposed_value && (
+                    {canManageRevision && !isSigned && c.status === 'open' && (
                       <div className="mt-3 flex flex-wrap gap-2">
+                        {c.proposed_field && c.proposed_value && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={resolvingId === c.id}
+                              onClick={() => void handleResolveRevision(c, 'approved')}
+                              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#0B0B0D] px-3 text-[11px] font-bold text-white hover:bg-[#27272A] disabled:opacity-45"
+                            >
+                              <Check size={13} weight="bold" />
+                              {resolvingId === c.id ? 'Menerapkan...' : 'Setujui & Terapkan ke Dokumen'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={resolvingId === c.id}
+                              onClick={() => void handleResolveRevision(c, 'rejected')}
+                              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-[11px] font-semibold text-[#4B4B52] hover:text-[#0B0B0D]"
+                            >
+                              <X size={13} weight="bold" /> Tolak
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
-                          disabled={resolvingId === c.id}
-                          onClick={() => void handleResolveRevision(c, 'approved')}
-                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#0B0B0D] px-3 text-[11px] font-bold text-white hover:bg-[#27272A] disabled:opacity-45"
+                          disabled={suggestingCommentId === c.id}
+                          onClick={() => void handleSuggestCounter(c)}
+                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-[11px] font-semibold text-[#0B0B0D] hover:bg-[#F6F6F5] disabled:opacity-45"
                         >
-                          <Check size={13} weight="bold" />
-                          {resolvingId === c.id ? 'Menerapkan...' : 'Setujui & Terapkan ke Dokumen'}
+                          <Sparkle size={13} weight="fill" />
+                          {suggestingCommentId === c.id ? 'Menyusun Fallback...' : 'Saran Fallback AI'}
                         </button>
+                      </div>
+                    )}
+
+                    {counterByCommentId[c.id] && (
+                      <div className="mt-3 space-y-2 rounded-lg border border-[#0B0B0D]/15 bg-white p-3 text-[11px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#0B0B0D]">Analisis &amp; Saran Fallback AI (Internal)</span>
+                          <span className="rounded bg-[#F6F6F5] px-2 py-0.5 text-[10px] font-bold uppercase text-[#0B0B0D]">
+                            {counterByCommentId[c.id].risk_level.replace('_', ' ')}
+                          </span>
+                        </div>
+                        <p className="text-[#4B4B52]">{counterByCommentId[c.id].negotiation_note}</p>
+                        {counterByCommentId[c.id].fallback_clause && (
+                          <div className="rounded bg-[#F6F6F5] p-2 text-[#0B0B0D]">
+                            <strong>Fallback Clause:</strong> {counterByCommentId[c.id].fallback_clause}
+                          </div>
+                        )}
                         <button
                           type="button"
-                          disabled={resolvingId === c.id}
-                          onClick={() => void handleResolveRevision(c, 'rejected')}
-                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-[11px] font-semibold text-[#4B4B52] hover:text-[#0B0B0D]"
+                          onClick={() => {
+                            const s = counterByCommentId[c.id]
+                            setCommentMsg(s.suggested_reply)
+                            if (c.proposed_field) {
+                              setSectionField(c.proposed_field)
+                              setProposedVal(s.fallback_clause)
+                            }
+                          }}
+                          className="inline-flex min-h-[30px] items-center gap-1 rounded-md bg-[#0B0B0D] px-2.5 text-[10px] font-bold text-white hover:bg-[#27272A]"
                         >
-                          <X size={13} weight="bold" /> Tolak
+                          Pakai sebagai Balasan Diskusi
                         </button>
                       </div>
                     )}
