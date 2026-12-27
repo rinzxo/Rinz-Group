@@ -9,6 +9,7 @@ import {
   fetchAccounts,
   fetchCanManageBilling,
   fetchCompanyBankAccounts,
+  fetchContracts,
   fetchExternalBusinessAssets,
   fetchInvoices,
   fetchIsMajorityDirector,
@@ -19,10 +20,18 @@ import {
   setDefaultCompanyBank,
   updateInvoiceStatus,
 } from '../../services/psa'
-import { formatIDR } from '../../services/finance'
+import {
+  fetchBusinessLiveFeeds,
+  formatIDR,
+  getFeedBucketForPeriod,
+  mergeLiveFeeds,
+  readCachedLiveFeeds,
+} from '../../services/finance'
+import type { BusinessLiveFeed, FinancePeriod } from '../../types/finance'
 import type {
   Account,
   CompanyBankAccount,
+  Contract,
   ExternalBusinessAsset,
   Invoice,
   WorkExpense,
@@ -39,7 +48,10 @@ export function ErpBillingPage() {
 
   const [invoices, setInvoices] = useState<Invoice[]>([])
   const [accounts, setAccounts] = useState<Account[]>([])
+  const [contracts, setContracts] = useState<Contract[]>([])
   const [assets, setAssets] = useState<ExternalBusinessAsset[]>([])
+  const [liveFeeds, setLiveFeeds] = useState<BusinessLiveFeed[]>(() => readCachedLiveFeeds())
+  const [feedPeriod, setFeedPeriod] = useState<FinancePeriod>('this_month')
   const [timeLogs, setTimeLogs] = useState<WorkTimeLog[]>([])
   const [expenses, setExpenses] = useState<WorkExpense[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -103,9 +115,10 @@ export function ErpBillingPage() {
     setIsLoading(true)
     setLoadError(null)
     try {
-      const [invs, accs, assetList, logs, exps, canBill, isMajDir, banks] = await Promise.all([
+      const [invs, accs, cons, assetList, logs, exps, canBill, isMajDir, banks] = await Promise.all([
         fetchInvoices(),
         fetchAccounts(),
+        fetchContracts(),
         fetchExternalBusinessAssets(),
         fetchWorkTimeLogs(),
         fetchWorkExpenses(),
@@ -115,12 +128,19 @@ export function ErpBillingPage() {
       ])
       setInvoices(invs)
       setAccounts(accs)
+      setContracts(cons)
       setAssets(assetList)
       setTimeLogs(logs)
       setExpenses(exps)
       setCanManageInvoices(canBill || profile?.appRole === 'finance')
       setIsMajorityDirector(isMajDir)
       setCompanyBanks(banks)
+      // Pull live asset revenue feeds in background so modal doesn't block
+      void fetchBusinessLiveFeeds().then((incoming) => {
+        if (incoming.length > 0) {
+          setLiveFeeds((prev) => mergeLiveFeeds(prev, incoming))
+        }
+      })
       const activeBanks = banks.filter((b) => b.is_active)
       const defaultBank = activeBanks.find((b) => b.is_default) || activeBanks[0]
       if (defaultBank) {
@@ -144,6 +164,51 @@ export function ErpBillingPage() {
     () => assets.find((a) => a.id === selectedAssetId) || null,
     [assets, selectedAssetId]
   )
+
+  const selectedAssetFeed = useMemo(() => {
+    if (!selectedAsset) return undefined
+    return liveFeeds.find((f) => f.ticker.toUpperCase() === selectedAsset.ticker.toUpperCase())
+  }, [liveFeeds, selectedAsset])
+
+  const selectedAssetBucket = useMemo(
+    () => getFeedBucketForPeriod(selectedAssetFeed, feedPeriod),
+    [selectedAssetFeed, feedPeriod]
+  )
+
+  const selectedClientContract = useMemo(() => {
+    if (!selectedAccountId) return null
+    return contracts.find((c) => c.account_id === selectedAccountId && c.status === 'active') || null
+  }, [contracts, selectedAccountId])
+
+  // Auto-fill dynamic nominal from live database/API feeds (asset share) or active contract (manual)
+  useEffect(() => {
+    if (!isCreateOpen) return
+    if (billMode === 'asset_share' && selectedAsset) {
+      const basis = selectedAssetBucket.net_profit_idr > 0
+        ? selectedAssetBucket.net_profit_idr
+        : selectedAssetBucket.gross_revenue_idr
+      const share = selectedAssetBucket.rinz_share_idr > 0
+        ? Math.round(selectedAssetBucket.rinz_share_idr)
+        : Math.round((basis * Number(selectedAsset.ownership_pct || 0)) / 100)
+      setGrossRevenue(basis > 0 ? String(Math.round(basis)) : '')
+      setManualAmount(share > 0 ? String(share) : '')
+    } else if (billMode === 'manual' && selectedAccountId) {
+      const retainer = Number(selectedClientContract?.monthly_retainer_idr || 0)
+      if (retainer > 0) {
+        setManualAmount(String(retainer))
+      } else {
+        const acc = accounts.find((a) => a.id === selectedAccountId)
+        const linkedAsset = acc?.business_asset_id
+          ? assets.find((a) => a.id === acc.business_asset_id)
+          : undefined
+        const feed = linkedAsset
+          ? liveFeeds.find((f) => f.ticker.toUpperCase() === linkedAsset.ticker.toUpperCase())
+          : undefined
+        const bucket = getFeedBucketForPeriod(feed, 'this_month')
+        setManualAmount(bucket.rinz_share_idr > 0 ? String(Math.round(bucket.rinz_share_idr)) : '')
+      }
+    }
+  }, [isCreateOpen, billMode, selectedAssetId, feedPeriod, selectedAccountId, selectedAssetBucket, selectedClientContract])
 
   const computedShareAmount = useMemo(() => {
     if (billMode !== 'asset_share') return Number(manualAmount) || 0
@@ -598,24 +663,86 @@ export function ErpBillingPage() {
                     <label htmlFor="inv-asset" className="mb-1 block font-semibold text-[#27272A]">
                       Pilih Aset Eksternal
                     </label>
-                    <select
+                    <CustomSelect
                       id="inv-asset"
+                      size="sm"
                       value={selectedAssetId}
-                      onChange={(e) => setSelectedAssetId(e.target.value)}
-                      className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-sm"
-                    >
-                      {assets.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name} ({a.ownership_pct}% · {a.profit_source})
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setSelectedAssetId}
+                      placeholder="Pilih aset eksternal..."
+                      options={assets.map((a) => {
+                        const feed = liveFeeds.find((f) => f.ticker.toUpperCase() === a.ticker.toUpperCase())
+                        const b = getFeedBucketForPeriod(feed, feedPeriod)
+                        return {
+                          value: a.id,
+                          label: `${a.name} (${a.ownership_pct}%)`,
+                          sublabel:
+                            b.rinz_share_idr > 0
+                              ? `Live: ${formatIDR(b.rinz_share_idr)} (${b.tx_count} tx)`
+                              : a.profit_source,
+                        }
+                      })}
+                    />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
+                  {/* DATA LIVE DATABASE / API ASET */}
+                  {selectedAsset && (
+                    <div className="space-y-2 rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-[#0B0B0D]">
+                          Data Live Database ({selectedAsset.ticker})
+                        </span>
+                        <div className="inline-flex rounded-md border border-[#0B0B0D]/12 bg-white p-0.5 text-[10px]">
+                          {(
+                            [
+                              ['this_month', 'Bulan Ini'],
+                              ['today', 'Hari Ini'],
+                              ['this_year', 'Tahun Ini'],
+                              ['all_time', 'Semua'],
+                            ] as Array<[FinancePeriod, string]>
+                          ).map(([p, label]) => (
+                            <button
+                              key={p}
+                              type="button"
+                              onClick={() => setFeedPeriod(p)}
+                              className={`rounded px-2 py-1 font-semibold transition-colors ${
+                                feedPeriod === p ? 'bg-[#0B0B0D] text-white' : 'text-[#4B4B52] hover:text-[#0B0B0D]'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-[11px]">
+                        <div>
+                          <span className="text-[#4B4B52]">Transaksi</span>
+                          <p className="font-bold tabular-nums text-[#0B0B0D]">{selectedAssetBucket.tx_count}</p>
+                        </div>
+                        <div>
+                          <span className="text-[#4B4B52]">Basis Omzet / Net</span>
+                          <p className="font-bold tabular-nums text-[#0B0B0D]">
+                            {formatIDR(
+                              selectedAssetBucket.net_profit_idr > 0
+                                ? selectedAssetBucket.net_profit_idr
+                                : selectedAssetBucket.gross_revenue_idr,
+                              true
+                            )}
+                          </p>
+                        </div>
+                        <div>
+                          <span className="text-[#4B4B52]">Hak Rinz ({selectedAsset.ownership_pct}%)</span>
+                          <p className="font-bold tabular-nums text-[#0B0B0D]">
+                            {formatIDR(selectedAssetBucket.rinz_share_idr)}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     <div>
                       <label htmlFor="inv-rev" className="mb-1 block font-semibold text-[#27272A]">
-                        Total Omzet Periode (Rp)
+                        Total Omzet / Net Periode (Rp)
                       </label>
                       <input
                         id="inv-rev"
@@ -626,13 +753,13 @@ export function ErpBillingPage() {
                           setGrossRevenue(e.target.value)
                           setManualAmount('')
                         }}
-                        placeholder="mis. 10000000"
-                        className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white"
+                        placeholder="Otomatis dari database"
+                        className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm tabular-nums focus:bg-white"
                       />
                     </div>
                     <div>
                       <label htmlFor="inv-override" className="mb-1 block font-semibold text-[#27272A]">
-                        Atau Nominal Langsung (Rp)
+                        Nominal Tagihan Rinz (Rp)
                       </label>
                       <input
                         id="inv-override"
@@ -641,7 +768,7 @@ export function ErpBillingPage() {
                         value={manualAmount}
                         onChange={(e) => setManualAmount(e.target.value)}
                         placeholder={String(computedShareAmount || 0)}
-                        className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white"
+                        className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm font-bold tabular-nums focus:bg-white"
                       />
                     </div>
                   </div>
@@ -652,19 +779,25 @@ export function ErpBillingPage() {
                     <label htmlFor="inv-acc" className="mb-1 block font-semibold text-[#27272A]">
                       Klien / Account
                     </label>
-                    <select
+                    <CustomSelect
                       id="inv-acc"
-                      required
+                      size="sm"
                       value={selectedAccountId}
-                      onChange={(e) => setSelectedAccountId(e.target.value)}
-                      className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-sm"
-                    >
-                      {accounts.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.code} · {a.name}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setSelectedAccountId}
+                      placeholder="Pilih klien..."
+                      options={accounts.map((a) => {
+                        const c = contracts.find((x) => x.account_id === a.id && x.status === 'active')
+                        return {
+                          value: a.id,
+                          label: `${a.code} · ${a.name}`,
+                          sublabel: c
+                            ? Number(c.monthly_retainer_idr) > 0
+                              ? `Retainer Kontrak: ${formatIDR(c.monthly_retainer_idr)}/bln`
+                              : `Kontrak ${c.contract_number} (Bagi Hasil)`
+                            : 'Belum ada kontrak aktif',
+                        }
+                      })}
+                    />
                   </div>
                   <div>
                     <label htmlFor="inv-man-amt" className="mb-1 block font-semibold text-[#27272A]">
@@ -677,9 +810,14 @@ export function ErpBillingPage() {
                       required
                       value={manualAmount}
                       onChange={(e) => setManualAmount(e.target.value)}
-                      placeholder="mis. 2500000"
-                      className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white"
+                      placeholder="Otomatis dari kontrak / aset"
+                      className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm font-bold tabular-nums focus:bg-white"
                     />
+                    {selectedClientContract && Number(selectedClientContract.monthly_retainer_idr) > 0 && (
+                      <p className="mt-1 text-[10px] text-[#4B4B52]">
+                        Otomatis mengikuti Retainer Kontrak aktif ({selectedClientContract.contract_number}). Anda tetap bisa mengubah nominal jika perlu.
+                      </p>
+                    )}
                   </div>
                 </>
               )}
