@@ -1303,6 +1303,45 @@ function extractDocxText(buffer) {
   return ''
 }
 
+function fileToGeminiPart(file) {
+  const lowerName = String(file.originalname || '').toLowerCase()
+  const mime = String(file.mimetype || '').toLowerCase()
+  const isTextOrMd =
+    lowerName.endsWith('.md') ||
+    lowerName.endsWith('.markdown') ||
+    lowerName.endsWith('.txt') ||
+    mime === 'text/markdown' ||
+    mime === 'text/x-markdown' ||
+    mime === 'text/plain'
+  if (isTextOrMd) {
+    const content = file.buffer.toString('utf8').replace(/^\uFEFF/, '').trim()
+    if (!content) return { error: 'File Markdown/teks kosong atau tidak dapat dibaca.' }
+    return {
+      text: content,
+      part: { text: `Isi dokumen Markdown/teks (${file.originalname}):\n${content.slice(0, 32000)}` },
+    }
+  }
+  const isDocx =
+    lowerName.endsWith('.docx') ||
+    mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  if (isDocx) {
+    const docxText = extractDocxText(file.buffer)
+    if (!docxText) return { error: 'File .docx tidak dapat dibaca atau kosong.' }
+    return {
+      text: docxText,
+      part: { text: `Isi dokumen template .docx (${file.originalname}):\n${docxText.slice(0, 24000)}` },
+    }
+  }
+  return {
+    part: {
+      inlineData: {
+        mimeType: file.mimetype || 'application/pdf',
+        data: file.buffer.toString('base64'),
+      },
+    },
+  }
+}
+
 app.post('/api/crm/learn-contract-template', execAgentUpload.single('file'), async (req, res) => {
   try {
     const apiKey = process.env.GEMINI_API_KEY?.trim()
@@ -1312,29 +1351,14 @@ app.post('/api/crm/learn-contract-template', execAgentUpload.single('file'), asy
 
     const rawText = typeof req.body?.rawText === 'string' ? req.body.rawText.trim() : ''
     if (!req.file && !rawText) {
-      return res.status(400).json({ error: 'Unggah file template (.docx / .pdf) atau tempel teks kontrak.' })
+      return res.status(400).json({ error: 'Unggah file template (.md / .docx / .pdf) atau tempel teks kontrak.' })
     }
 
     const parts = []
     if (req.file) {
-      const lowerName = String(req.file.originalname || '').toLowerCase()
-      const isDocx =
-        lowerName.endsWith('.docx') ||
-        req.file.mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-      if (isDocx) {
-        const docxText = extractDocxText(req.file.buffer)
-        if (!docxText) {
-          return res.status(400).json({ error: 'File .docx tidak dapat dibaca atau kosong.' })
-        }
-        parts.push({ text: `Isi dokumen template .docx (${req.file.originalname}):\n${docxText.slice(0, 24000)}` })
-      } else {
-        parts.push({
-          inlineData: {
-            mimeType: req.file.mimetype || 'application/pdf',
-            data: req.file.buffer.toString('base64'),
-          },
-        })
-      }
+      const parsedFile = fileToGeminiPart(req.file)
+      if (parsedFile.error) return res.status(400).json({ error: parsedFile.error })
+      parts.push(parsedFile.part)
     }
     if (rawText) {
       parts.push({ text: `Teks tambahan:\n${rawText.slice(0, 12000)}` })
@@ -1413,19 +1437,12 @@ app.post('/api/crm/review-contract', execAgentUpload.single('file'), async (req,
 
     const parts = []
     if (req.file) {
-      const lowerName = String(req.file.originalname || '').toLowerCase()
-      const isDocx =
-        lowerName.endsWith('.docx') ||
-        req.file.mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-      if (isDocx) {
-        contractText = extractDocxText(req.file.buffer)
+      const parsedFile = fileToGeminiPart(req.file)
+      if (parsedFile.error) return res.status(400).json({ error: parsedFile.error })
+      if (parsedFile.text) {
+        contractText = parsedFile.text
       } else {
-        parts.push({
-          inlineData: {
-            mimeType: req.file.mimetype || 'application/pdf',
-            data: req.file.buffer.toString('base64'),
-          },
-        })
+        parts.push(parsedFile.part)
       }
     }
 
@@ -1506,7 +1523,7 @@ app.post('/api/executive-agent/learn-template', execAgentUpload.single('file'), 
     const customCategory = typeof req.body?.category === 'string' ? req.body.category.trim() : ''
 
     if (!req.file && !rawText) {
-      return res.status(400).json({ error: 'Unggah file sample (PDF/gambar) atau tempel teks dokumen.' })
+      return res.status(400).json({ error: 'Unggah file sample (.md / .docx / PDF / gambar) atau tempel teks dokumen.' })
     }
 
     let sampleFileUrl = null
@@ -1525,12 +1542,9 @@ app.post('/api/executive-agent/learn-template', execAgentUpload.single('file'), 
 
     const parts = []
     if (req.file) {
-      parts.push({
-        inlineData: {
-          mimeType: req.file.mimetype || 'application/pdf',
-          data: req.file.buffer.toString('base64')
-        }
-      })
+      const parsedFile = fileToGeminiPart(req.file)
+      if (parsedFile.error) return res.status(400).json({ error: parsedFile.error })
+      parts.push(parsedFile.part)
     }
     if (rawText) {
       parts.push({ text: `Teks sample dokumen:\n${rawText}` })

@@ -903,7 +903,7 @@ export function ExecutiveAgentPage() {
   const handleLearnTemplate = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!tplFile && !tplRawText.trim()) {
-      await showAlert('Unggah file sample (PDF/gambar) atau tempel teks dokumen terlebih dahulu.', 'Input Kosong')
+      await showAlert('Unggah file sample (.md / .docx / PDF / gambar) atau tempel teks dokumen terlebih dahulu.', 'Input Kosong')
       return
     }
     setIsLearning(true)
@@ -1523,7 +1523,7 @@ export function ExecutiveAgentPage() {
                 <div>
                   <h2 className="text-base font-bold text-[#0B0B0D]">Ajarkan Sample Dokumen Baru</h2>
                   <p className="mt-1 text-xs text-[#4B4B52]">
-                    Unggah PDF/gambar dokumen resmi atau tempel teksnya agar AI meniru kop, penomoran, dan gaya hukumnya 100%.
+                    Unggah file Markdown (.md), Word (.docx), PDF, atau gambar dokumen resmi agar AI meniru kop, penomoran, dan gaya hukumnya.
                   </p>
                 </div>
 
@@ -1544,10 +1544,10 @@ export function ExecutiveAgentPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-[#0B0B0D]">Unggah File Sample (PDF / PNG / JPG)</label>
+                  <label className="text-xs font-semibold text-[#0B0B0D]">Unggah File Sample (.md / .docx / PDF / Gambar)</label>
                   <input
                     type="file"
-                    accept=".pdf,image/png,image/jpeg,image/webp"
+                    accept=".md,.markdown,.txt,.docx,.pdf,image/png,image/jpeg,image/webp"
                     onChange={(e) => setTplFile(e.target.files?.[0] || null)}
                     className="block w-full rounded-lg border border-dashed border-[#0B0B0D]/25 bg-[#F6F6F5] p-3 text-xs text-[#0B0B0D] file:mr-3 file:rounded-md file:border-0 file:bg-[#0B0B0D] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
                   />

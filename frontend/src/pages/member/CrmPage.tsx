@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Capacitor } from '@capacitor/core'
-import { Check, Copy, FileArrowUp, FileText, Key, PencilSimple, Plus, Trash, X } from '@phosphor-icons/react'
+import { Check, Copy, FileArrowUp, FileText, Key, MagnifyingGlass, PencilSimple, Plus, Trash, X } from '@phosphor-icons/react'
 import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
 import { ContractDocumentView, DEFAULT_CONTRACT_TERMS } from '../../components/ContractDocumentView'
+import { PaginationBar } from '../../components/PaginationBar'
 import {
   createAccount,
   createContract,
@@ -67,6 +68,9 @@ export function CrmPage() {
   const { showAlert, showConfirm } = useUI()
 
   const [tab, setTab] = useState<CrmTab>('accounts')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [page, setPage] = useState(1)
+  const CRM_PAGE_SIZE = 6
   const [accounts, setAccounts] = useState<Account[]>([])
   const [contracts, setContracts] = useState<Contract[]>([])
   const [slas, setSlas] = useState<SlaPolicy[]>([])
@@ -602,8 +606,35 @@ export function CrmPage() {
     ? assetById.get(selectedContractAccount.business_asset_id)
     : undefined
 
+  const q = searchQuery.trim().toLowerCase()
+  const filteredAccounts = q
+    ? accounts.filter((a) =>
+        [a.code, a.name, a.industry, a.pic_name, a.portal_email].some((v) =>
+          String(v || '').toLowerCase().includes(q)
+        )
+      )
+    : accounts
+  const filteredContracts = q
+    ? contracts.filter((c) =>
+        [c.contract_number, c.title, c.accounts?.name, c.status].some((v) =>
+          String(v || '').toLowerCase().includes(q)
+        )
+      )
+    : contracts
+  const filteredCatalog = q
+    ? catalog.filter((s) =>
+        [s.code, s.name, s.description, s.category].some((v) =>
+          String(v || '').toLowerCase().includes(q)
+        )
+      )
+    : catalog
+
+  const pagedAccounts = filteredAccounts.slice((page - 1) * CRM_PAGE_SIZE, page * CRM_PAGE_SIZE)
+  const pagedContracts = filteredContracts.slice((page - 1) * CRM_PAGE_SIZE, page * CRM_PAGE_SIZE)
+  const pagedCatalog = filteredCatalog.slice((page - 1) * CRM_PAGE_SIZE, page * CRM_PAGE_SIZE)
+
   return (
-    <div className="mx-auto max-w-[1400px] space-y-6">
+    <div className="mx-auto max-w-[1400px] space-y-6 overflow-x-clip">
       <header className="flex flex-col justify-between gap-4 border-b border-[#0B0B0D]/10 pb-6 lg:flex-row lg:items-end">
         <div>
           <p className="text-xs font-semibold text-[#4B4B52]">CRM &amp; Master Layanan</p>
@@ -615,27 +646,31 @@ export function CrmPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-6">
+        <div className="grid grid-cols-3 gap-4 sm:flex sm:flex-wrap sm:items-center sm:gap-6">
           <div>
-            <p className="text-2xl font-bold text-[#0B0B0D]">{accounts.length}</p>
-            <p className="text-xs text-[#4B4B52]">Total klien</p>
+            <p className="text-xl font-bold tabular-nums text-[#0B0B0D] sm:text-2xl">{accounts.length}</p>
+            <p className="text-[11px] text-[#4B4B52] sm:text-xs">Total klien</p>
           </div>
           <div className="hidden h-8 w-px bg-[#0B0B0D]/12 sm:block" aria-hidden="true" />
           <div>
-            <p className="text-2xl font-bold text-[#0B0B0D]">{activeContracts.length}</p>
-            <p className="text-xs text-[#4B4B52]">Kontrak aktif</p>
+            <p className="text-xl font-bold tabular-nums text-[#0B0B0D] sm:text-2xl">{activeContracts.length}</p>
+            <p className="text-[11px] text-[#4B4B52] sm:text-xs">Kontrak aktif</p>
           </div>
           <div className="hidden h-8 w-px bg-[#0B0B0D]/12 sm:block" aria-hidden="true" />
           <div>
-            <p className="text-2xl font-bold text-[#0B0B0D]">{formatIDR(totalRetainer, true)}</p>
-            <p className="text-xs text-[#4B4B52]">Retainer / bulan</p>
+            <p className="text-xl font-bold tabular-nums text-[#0B0B0D] sm:text-2xl">{formatIDR(totalRetainer, true)}</p>
+            <p className="text-[11px] text-[#4B4B52] sm:text-xs">Retainer / bulan</p>
           </div>
         </div>
       </header>
 
-      {/* Tabs + Primary Actions */}
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <div role="tablist" aria-label="Modul CRM" className="inline-flex rounded-lg border border-[#0B0B0D]/12 bg-white p-1">
+      {/* Tabs + Search + Primary Actions */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div
+          role="tablist"
+          aria-label="Modul CRM"
+          className="flex w-full overflow-x-auto rounded-lg border border-[#0B0B0D]/12 bg-white p-1 lg:inline-flex lg:w-auto"
+        >
           {[
             { id: 'accounts' as CrmTab, label: `Accounts (${accounts.length})` },
             { id: 'contracts' as CrmTab, label: `Contracts & SLA (${contracts.length})` },
@@ -646,8 +681,11 @@ export function CrmPage() {
               type="button"
               role="tab"
               aria-selected={tab === item.id}
-              onClick={() => setTab(item.id)}
-              className={`min-h-[38px] rounded-md px-3.5 text-xs font-semibold transition-colors ${
+              onClick={() => {
+                setTab(item.id)
+                setPage(1)
+              }}
+              className={`min-h-[42px] shrink-0 whitespace-nowrap rounded-md px-3.5 text-xs font-semibold transition-colors sm:min-h-[38px] ${
                 tab === item.id
                   ? 'bg-[#0B0B0D] text-white'
                   : 'text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-[#0B0B0D]'
@@ -658,38 +696,66 @@ export function CrmPage() {
           ))}
         </div>
 
-        <div className="flex gap-2">
-          {canManageCrm && tab === 'accounts' && (
-            <button
-              type="button"
-              onClick={openNewAccountModal}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white hover:bg-[#27272A]"
-            >
-              <Plus size={15} weight="bold" aria-hidden="true" />
-              Tambah Klien
-            </button>
-          )}
-          {canManageContracts && tab === 'contracts' && (
-            <button
-              type="button"
-              onClick={openNewContractModal}
-              disabled={accounts.length === 0}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white hover:bg-[#27272A] disabled:opacity-45"
-            >
-              <Plus size={15} weight="bold" aria-hidden="true" />
-              Buat Kontrak
-            </button>
-          )}
-          {canManageCrm && tab === 'catalog' && (
-            <button
-              type="button"
-              onClick={openNewCatalogModal}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white hover:bg-[#27272A]"
-            >
-              <Plus size={15} weight="bold" aria-hidden="true" />
-              Tambah Layanan
-            </button>
-          )}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="relative flex-1 sm:w-64 sm:flex-none">
+            <MagnifyingGlass
+              size={15}
+              weight="bold"
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#4B4B52]"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value)
+                setPage(1)
+              }}
+              placeholder={
+                tab === 'accounts'
+                  ? 'Cari klien atau kode...'
+                  : tab === 'contracts'
+                    ? 'Cari nomor atau judul kontrak...'
+                    : 'Cari layanan katalog...'
+              }
+              aria-label="Cari data CRM"
+              className="min-h-[44px] w-full rounded-lg border border-[#0B0B0D]/15 bg-white pl-9 pr-3 text-xs text-[#0B0B0D] placeholder:text-[#4B4B52] sm:min-h-[40px]"
+            />
+          </div>
+
+          <div className="flex gap-2">
+            {canManageCrm && tab === 'accounts' && (
+              <button
+                type="button"
+                onClick={openNewAccountModal}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white transition-colors hover:bg-[#27272A] sm:min-h-[40px] sm:w-auto"
+              >
+                <Plus size={15} weight="bold" aria-hidden="true" />
+                Tambah Klien
+              </button>
+            )}
+            {canManageContracts && tab === 'contracts' && (
+              <button
+                type="button"
+                onClick={openNewContractModal}
+                disabled={accounts.length === 0}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white transition-colors hover:bg-[#27272A] disabled:opacity-45 sm:min-h-[40px] sm:w-auto"
+              >
+                <Plus size={15} weight="bold" aria-hidden="true" />
+                Buat Kontrak
+              </button>
+            )}
+            {canManageCrm && tab === 'catalog' && (
+              <button
+                type="button"
+                onClick={openNewCatalogModal}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white transition-colors hover:bg-[#27272A] sm:min-h-[40px] sm:w-auto"
+              >
+                <Plus size={15} weight="bold" aria-hidden="true" />
+                Tambah Layanan
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -703,237 +769,352 @@ export function CrmPage() {
           <button
             type="button"
             onClick={() => void loadAll()}
-            className="mt-3 min-h-[38px] rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white"
+            className="mt-3 min-h-[44px] rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white sm:min-h-[38px]"
           >
             Coba Lagi
           </button>
         </div>
       ) : tab === 'accounts' ? (
-        accounts.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#0B0B0D]/20 bg-white p-12 text-center text-sm text-[#4B4B52]">
-            Belum ada akun klien. Tambahkan klien pertama untuk mulai membuat kontrak, akun portal klien, dan tiket layanan.
+        filteredAccounts.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[#0B0B0D]/20 bg-white p-10 text-center text-sm text-[#4B4B52]">
+            {q
+              ? 'Tidak ada akun klien yang cocok dengan pencarian Anda.'
+              : 'Belum ada akun klien. Tambahkan klien pertama untuk mulai membuat kontrak, akun portal klien, dan tiket layanan.'}
           </div>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {accounts.map((acc) => (
-              <article key={acc.id} className="rounded-xl border border-[#0B0B0D]/10 bg-white p-5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="rounded bg-[#F6F6F5] px-2 py-0.5 font-mono text-[11px] font-bold text-[#0B0B0D]">
-                    {acc.code}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="rounded bg-[#0B0B0D] px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                      {acc.status}
-                    </span>
-                    {canManageCrm && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => openEditAccountModal(acc)}
-                          aria-label={`Edit klien ${acc.name}`}
-                          title="Edit klien & kredensial portal"
-                          className="flex h-7 w-7 items-center justify-center rounded-md border border-[#0B0B0D]/12 text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-[#0B0B0D]"
-                        >
-                          <PencilSimple size={13} weight="bold" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteAccount(acc)}
-                          aria-label={`Hapus klien ${acc.name}`}
-                          title="Hapus klien"
-                          className="flex h-7 w-7 items-center justify-center rounded-md border border-[#0B0B0D]/12 text-[#4B4B52] hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                        >
-                          <Trash size={13} weight="bold" aria-hidden="true" />
-                        </button>
-                      </>
+          <div>
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {pagedAccounts.map((acc) => (
+                <article key={acc.id} className="flex flex-col justify-between rounded-xl border border-[#0B0B0D]/10 bg-white p-5">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded bg-[#F6F6F5] px-2 py-0.5 font-mono text-[11px] font-bold text-[#0B0B0D]">
+                        {acc.code}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded bg-[#0B0B0D] px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                          {acc.status}
+                        </span>
+                        {canManageCrm && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditAccountModal(acc)}
+                              aria-label={`Edit klien ${acc.name}`}
+                              title="Edit klien & kredensial portal"
+                              className="flex h-10 w-10 items-center justify-center rounded-md border border-[#0B0B0D]/12 text-[#4B4B52] transition-colors hover:bg-[#F6F6F5] hover:text-[#0B0B0D] sm:h-8 sm:w-8"
+                            >
+                              <PencilSimple size={14} weight="bold" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteAccount(acc)}
+                              aria-label={`Hapus klien ${acc.name}`}
+                              title="Hapus klien"
+                              className="flex h-10 w-10 items-center justify-center rounded-md border border-[#0B0B0D]/12 text-[#4B4B52] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600 sm:h-8 sm:w-8"
+                            >
+                              <Trash size={14} weight="bold" aria-hidden="true" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <h2 className="mt-3 break-words text-base font-bold text-[#0B0B0D]">{acc.name}</h2>
+                    <p className="text-xs text-[#4B4B52]">{acc.industry || 'Industri belum diisi'}</p>
+                    {acc.business_asset_id && assetById.get(acc.business_asset_id) && (
+                      <p className="mt-2 inline-flex max-w-full items-center truncate rounded-md border border-[#0B0B0D]/12 bg-[#F6F6F5] px-2 py-0.5 text-[11px] font-bold text-[#0B0B0D]">
+                        Bagi Hasil Rinz: {Number(assetById.get(acc.business_asset_id)!.ownership_pct)}% ·{' '}
+                        {assetById.get(acc.business_asset_id)!.name}
+                      </p>
                     )}
                   </div>
-                </div>
-                <h2 className="mt-3 text-base font-bold text-[#0B0B0D]">{acc.name}</h2>
-                <p className="text-xs text-[#4B4B52]">{acc.industry || 'Industri belum diisi'}</p>
-                {acc.business_asset_id && assetById.get(acc.business_asset_id) && (
-                  <p className="mt-2 inline-flex items-center rounded-md border border-[#0B0B0D]/12 bg-[#F6F6F5] px-2 py-0.5 text-[11px] font-bold text-[#0B0B0D]">
-                    Bagi Hasil Rinz: {Number(assetById.get(acc.business_asset_id)!.ownership_pct)}% ·{' '}
-                    {assetById.get(acc.business_asset_id)!.name}
-                  </p>
-                )}
-                <div className="mt-4 space-y-1.5 border-t border-[#0B0B0D]/8 pt-3 text-xs text-[#27272A]">
-                  <p>
-                    <strong>PIC:</strong> {acc.pic_name || '-'} ({acc.pic_phone || '-'})
-                  </p>
-                  <p className="truncate">
-                    <strong>Billing:</strong> {acc.billing_email || '-'}
-                  </p>
-                  <p className="flex items-center gap-1.5 truncate font-mono text-[11px] text-[#0B0B0D]">
-                    <Key size={13} weight="bold" className="shrink-0 text-[#4B4B52]" aria-hidden="true" />
-                    <span className="truncate">
-                      {acc.portal_email || `${slugifyClientHandle(acc.name)}@client.rinzgroup`}
-                    </span>
-                  </p>
-                </div>
-              </article>
-            ))}
+                  <div className="mt-4 space-y-1.5 border-t border-[#0B0B0D]/8 pt-3 text-xs text-[#27272A]">
+                    <p className="truncate">
+                      <strong>PIC:</strong> {acc.pic_name || '-'} ({acc.pic_phone || '-'})
+                    </p>
+                    <p className="truncate">
+                      <strong>Billing:</strong> {acc.billing_email || '-'}
+                    </p>
+                    <p className="flex items-center gap-1.5 truncate font-mono text-[11px] text-[#0B0B0D]">
+                      <Key size={13} weight="bold" className="shrink-0 text-[#4B4B52]" aria-hidden="true" />
+                      <span className="truncate">
+                        {acc.portal_email || `${slugifyClientHandle(acc.name)}@client.rinzgroup`}
+                      </span>
+                    </p>
+                  </div>
+                </article>
+              ))}
+            </div>
+            <PaginationBar
+              page={page}
+              totalItems={filteredAccounts.length}
+              pageSize={CRM_PAGE_SIZE}
+              onPageChange={setPage}
+              itemLabel="klien"
+            />
           </div>
         )
       ) : tab === 'contracts' ? (
-        contracts.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[#0B0B0D]/20 bg-white p-12 text-center text-sm text-[#4B4B52]">
-            Belum ada kontrak. Buat kontrak aktif agar tiket klien dapat divalidasi otomatis terhadap kuota dan SLA.
+        filteredContracts.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[#0B0B0D]/20 bg-white p-10 text-center text-sm text-[#4B4B52]">
+            {q
+              ? 'Tidak ada kontrak yang cocok dengan pencarian Anda.'
+              : 'Belum ada kontrak. Buat kontrak aktif agar tiket klien dapat divalidasi otomatis terhadap kuota dan SLA.'}
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-[#0B0B0D]/10 bg-white">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-[#0B0B0D]/10 bg-[#F6F6F5] text-[11px] font-semibold uppercase text-[#4B4B52]">
-                <tr>
-                  <th className="px-4 py-3">Kontrak &amp; Klien</th>
-                  <th className="px-4 py-3">Status &amp; Masa Berlaku</th>
-                  <th className="px-4 py-3">SLA</th>
-                  <th className="px-4 py-3">Kuota Tiket / Jam</th>
-                  <th className="px-4 py-3 text-right">Retainer / Overage</th>
-                  <th className="px-4 py-3 text-right">Dokumen</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#0B0B0D]/8">
-                {contracts.map((c) => (
-                  <tr key={c.id} className="hover:bg-[#F6F6F5]/60">
-                    <td className="px-4 py-3.5">
-                      <p className="font-bold text-[#0B0B0D]">{c.title}</p>
-                      <p className="text-[11px] text-[#4B4B52]">
-                        {c.contract_number} · {c.accounts?.name || '-'}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3.5 whitespace-nowrap">
-                      <span className="rounded bg-[#0B0B0D] px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+          <div>
+            {/* Mobile Card List (No Sideways Table Scroll) */}
+            <div className="space-y-3 md:hidden">
+              {pagedContracts.map((c) => {
+                const acc = accountById.get(c.account_id)
+                const linkedAsset = acc?.business_asset_id ? assetById.get(acc.business_asset_id) : undefined
+                return (
+                  <article key={c.id} className="space-y-3 rounded-xl border border-[#0B0B0D]/10 bg-white p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="break-words text-sm font-bold text-[#0B0B0D]">{c.title}</p>
+                        <p className="mt-0.5 text-[11px] text-[#4B4B52]">
+                          {c.contract_number} · {c.accounts?.name || '-'}
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded bg-[#0B0B0D] px-2 py-0.5 text-[10px] font-bold uppercase text-white">
                         {c.status}
                       </span>
-                      <p className="mt-1 text-[11px] text-[#4B4B52]">
-                        {c.start_date} s/d {c.end_date}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <p className="font-semibold text-[#0B0B0D]">{c.sla_policies?.name || 'Default'}</p>
-                      {c.sla_policies && (
-                        <p className="text-[11px] text-[#4B4B52]">
-                          Respon {c.sla_policies.first_response_minutes}m · Selesai {c.sla_policies.resolution_minutes}m
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 rounded-lg bg-[#F6F6F5] p-3 text-[11px]">
+                      <div>
+                        <span className="text-[#4B4B52]">Masa Berlaku</span>
+                        <p className="font-semibold text-[#0B0B0D]">{c.start_date} s/d {c.end_date}</p>
+                      </div>
+                      <div>
+                        <span className="text-[#4B4B52]">Kuota Bulanan</span>
+                        <p className="font-semibold tabular-nums text-[#0B0B0D]">
+                          {c.tickets_used}/{c.monthly_ticket_quota} tiket · {Number(c.hours_used).toFixed(1)}/{Number(c.monthly_hour_quota).toFixed(0)}h
                         </p>
-                      )}
-                    </td>
-                    <td className="px-4 py-3.5 whitespace-nowrap">
-                      <p className="font-semibold text-[#0B0B0D]">
-                        Tiket: {c.tickets_used} / {c.monthly_ticket_quota}
-                      </p>
-                      <p className="text-[11px] text-[#4B4B52]">
-                        Jam: {Number(c.hours_used).toFixed(1)} / {Number(c.monthly_hour_quota).toFixed(1)} jam
-                      </p>
-                    </td>
-                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                      {(() => {
-                        const acc = accountById.get(c.account_id)
-                        const linkedAsset = acc?.business_asset_id ? assetById.get(acc.business_asset_id) : undefined
-                        return (
-                          <>
-                            <p className="font-bold text-[#0B0B0D]">
-                              {linkedAsset && Number(c.monthly_retainer_idr) === 0
-                                ? `Bagi Hasil ${Number(linkedAsset.ownership_pct)}%`
-                                : formatIDR(c.monthly_retainer_idr)}
-                            </p>
-                            {linkedAsset && Number(c.monthly_retainer_idr) > 0 && (
-                              <p className="text-[11px] font-semibold text-[#0B0B0D]">
-                                + Bagi Hasil {Number(linkedAsset.ownership_pct)}% ({linkedAsset.ticker})
-                              </p>
-                            )}
-                            <p className="text-[11px] text-[#4B4B52]">
-                              Overage {formatIDR(c.overage_hourly_rate_idr)}/jam
-                            </p>
-                          </>
-                        )
-                      })()}
-                    </td>
-                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
+                      </div>
+                      <div>
+                        <span className="text-[#4B4B52]">SLA Policy</span>
+                        <p className="font-semibold text-[#0B0B0D]">{c.sla_policies?.name || 'Default'}</p>
+                      </div>
+                      <div>
+                        <span className="text-[#4B4B52]">Komersial</span>
+                        <p className="font-bold tabular-nums text-[#0B0B0D]">
+                          {linkedAsset && Number(c.monthly_retainer_idr) === 0
+                            ? `Bagi Hasil ${Number(linkedAsset.ownership_pct)}%`
+                            : formatIDR(c.monthly_retainer_idr)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-[11px] font-semibold text-[#4B4B52]">
+                        {c.client_signed_at ? `Terkunci · ${c.client_signer_name}` : 'Terbuka untuk Diskusi / TTD'}
+                      </span>
+                      <div className="flex items-center gap-1.5">
                         {canManageContracts && !c.client_signed_at && (
                           <button
                             type="button"
                             onClick={() => openEditContractModal(c)}
                             aria-label={`Edit kontrak ${c.title}`}
-                            title="Edit isi & pasal kontrak"
-                            className="inline-flex min-h-[32px] items-center justify-center rounded-lg border border-[#0B0B0D]/15 bg-white px-2 text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-[#0B0B0D]"
+                            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#0B0B0D]/15 bg-white text-[#4B4B52]"
                           >
-                            <PencilSimple size={13} weight="bold" aria-hidden="true" />
+                            <PencilSimple size={15} weight="bold" aria-hidden="true" />
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={() => setViewingContract(c)}
-                          className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#0B0B0D]/15 bg-white px-3 text-[11px] font-bold text-[#0B0B0D] hover:bg-[#0B0B0D] hover:text-white"
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-3 text-xs font-bold text-white"
                         >
-                          <FileText size={13} weight="bold" aria-hidden="true" />
-                          Dokumen &amp; Diskusi
+                          <FileText size={14} weight="bold" aria-hidden="true" />
+                          Dokumen
                         </button>
                       </div>
-                      <p className="mt-1 text-[10px] font-semibold text-[#4B4B52]">
-                        {c.client_signed_at ? `Terkunci · TTD: ${c.client_signer_name}` : 'Terbuka untuk Diskusi / TTD'}
-                      </p>
-                    </td>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden overflow-x-auto rounded-xl border border-[#0B0B0D]/10 bg-white md:block">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-[#0B0B0D]/10 bg-[#F6F6F5] text-[11px] font-semibold uppercase text-[#4B4B52]">
+                  <tr>
+                    <th className="px-4 py-3">Kontrak &amp; Klien</th>
+                    <th className="px-4 py-3">Status &amp; Masa Berlaku</th>
+                    <th className="px-4 py-3">SLA</th>
+                    <th className="px-4 py-3">Kuota Tiket / Jam</th>
+                    <th className="px-4 py-3 text-right">Retainer / Overage</th>
+                    <th className="px-4 py-3 text-right">Dokumen</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-[#0B0B0D]/8">
+                  {pagedContracts.map((c) => (
+                    <tr key={c.id} className="hover:bg-[#F6F6F5]/60">
+                      <td className="px-4 py-3.5">
+                        <p className="font-bold text-[#0B0B0D]">{c.title}</p>
+                        <p className="text-[11px] text-[#4B4B52]">
+                          {c.contract_number} · {c.accounts?.name || '-'}
+                        </p>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5">
+                        <span className="rounded bg-[#0B0B0D] px-2 py-0.5 text-[10px] font-bold uppercase text-white">
+                          {c.status}
+                        </span>
+                        <p className="mt-1 text-[11px] text-[#4B4B52]">
+                          {c.start_date} s/d {c.end_date}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <p className="font-semibold text-[#0B0B0D]">{c.sla_policies?.name || 'Default'}</p>
+                        {c.sla_policies && (
+                          <p className="text-[11px] text-[#4B4B52]">
+                            Respon {c.sla_policies.first_response_minutes}m · Selesai {c.sla_policies.resolution_minutes}m
+                          </p>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 tabular-nums">
+                        <p className="font-semibold text-[#0B0B0D]">
+                          Tiket: {c.tickets_used} / {c.monthly_ticket_quota}
+                        </p>
+                        <p className="text-[11px] text-[#4B4B52]">
+                          Jam: {Number(c.hours_used).toFixed(1)} / {Number(c.monthly_hour_quota).toFixed(1)} jam
+                        </p>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right tabular-nums">
+                        {(() => {
+                          const acc = accountById.get(c.account_id)
+                          const linkedAsset = acc?.business_asset_id ? assetById.get(acc.business_asset_id) : undefined
+                          return (
+                            <>
+                              <p className="font-bold text-[#0B0B0D]">
+                                {linkedAsset && Number(c.monthly_retainer_idr) === 0
+                                  ? `Bagi Hasil ${Number(linkedAsset.ownership_pct)}%`
+                                  : formatIDR(c.monthly_retainer_idr)}
+                              </p>
+                              {linkedAsset && Number(c.monthly_retainer_idr) > 0 && (
+                                <p className="text-[11px] font-semibold text-[#0B0B0D]">
+                                  + Bagi Hasil {Number(linkedAsset.ownership_pct)}% ({linkedAsset.ticker})
+                                </p>
+                              )}
+                              <p className="text-[11px] text-[#4B4B52]">
+                                Overage {formatIDR(c.overage_hourly_rate_idr)}/jam
+                              </p>
+                            </>
+                          )
+                        })()}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3.5 text-right">
+                        <div className="inline-flex items-center gap-1.5">
+                          {canManageContracts && !c.client_signed_at && (
+                            <button
+                              type="button"
+                              onClick={() => openEditContractModal(c)}
+                              aria-label={`Edit kontrak ${c.title}`}
+                              title="Edit isi & pasal kontrak"
+                              className="inline-flex min-h-[34px] items-center justify-center rounded-lg border border-[#0B0B0D]/15 bg-white px-2.5 text-[#4B4B52] transition-colors hover:bg-[#F6F6F5] hover:text-[#0B0B0D]"
+                            >
+                              <PencilSimple size={13} weight="bold" aria-hidden="true" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setViewingContract(c)}
+                            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#0B0B0D]/15 bg-white px-3 text-[11px] font-bold text-[#0B0B0D] transition-colors hover:bg-[#0B0B0D] hover:text-white"
+                          >
+                            <FileText size={13} weight="bold" aria-hidden="true" />
+                            Dokumen &amp; Diskusi
+                          </button>
+                        </div>
+                        <p className="mt-1 text-[10px] font-semibold text-[#4B4B52]">
+                          {c.client_signed_at ? `Terkunci · TTD: ${c.client_signer_name}` : 'Terbuka untuk Diskusi / TTD'}
+                        </p>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <PaginationBar
+              page={page}
+              totalItems={filteredContracts.length}
+              pageSize={CRM_PAGE_SIZE}
+              onPageChange={setPage}
+              itemLabel="kontrak"
+            />
           </div>
         )
+      ) : filteredCatalog.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-[#0B0B0D]/20 bg-white p-10 text-center text-sm text-[#4B4B52]">
+          {q ? 'Tidak ada layanan yang cocok dengan pencarian Anda.' : 'Belum ada layanan di Service Catalog.'}
+        </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {catalog.map((svc) => (
-            <article key={svc.id} className="rounded-xl border border-[#0B0B0D]/10 bg-white p-5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="rounded bg-[#F6F6F5] px-2 py-0.5 font-mono text-[11px] font-bold text-[#0B0B0D]">
-                  {svc.code}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <span className="rounded bg-[#F6F6F5] px-2 py-0.5 text-[10px] font-bold uppercase text-[#4B4B52]">
-                    {svc.is_covered_by_retainer ? 'Retainer' : 'Out-of-Scope'}
-                  </span>
-                  {canManageCrm && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => openEditCatalogModal(svc)}
-                        aria-label={`Edit layanan ${svc.name}`}
-                        title="Edit layanan"
-                        className="flex h-7 w-7 items-center justify-center rounded-md border border-[#0B0B0D]/12 text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-[#0B0B0D]"
-                      >
-                        <PencilSimple size={13} weight="bold" aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteCatalog(svc)}
-                        aria-label={`Hapus layanan ${svc.name}`}
-                        title="Hapus layanan"
-                        className="flex h-7 w-7 items-center justify-center rounded-md border border-[#0B0B0D]/12 text-[#4B4B52] hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                      >
-                        <Trash size={13} weight="bold" aria-hidden="true" />
-                      </button>
-                    </>
-                  )}
+        <div>
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {pagedCatalog.map((svc) => (
+              <article key={svc.id} className="flex flex-col justify-between rounded-xl border border-[#0B0B0D]/10 bg-white p-5">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="rounded bg-[#F6F6F5] px-2 py-0.5 font-mono text-[11px] font-bold text-[#0B0B0D]">
+                      {svc.code}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded bg-[#F6F6F5] px-2 py-0.5 text-[10px] font-bold uppercase text-[#4B4B52]">
+                        {svc.is_covered_by_retainer ? 'Retainer' : 'Out-of-Scope'}
+                      </span>
+                      {canManageCrm && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openEditCatalogModal(svc)}
+                            aria-label={`Edit layanan ${svc.name}`}
+                            title="Edit layanan"
+                            className="flex h-10 w-10 items-center justify-center rounded-md border border-[#0B0B0D]/12 text-[#4B4B52] transition-colors hover:bg-[#F6F6F5] hover:text-[#0B0B0D] sm:h-8 sm:w-8"
+                          >
+                            <PencilSimple size={14} weight="bold" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteCatalog(svc)}
+                            aria-label={`Hapus layanan ${svc.name}`}
+                            title="Hapus layanan"
+                            className="flex h-10 w-10 items-center justify-center rounded-md border border-[#0B0B0D]/12 text-[#4B4B52] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600 sm:h-8 sm:w-8"
+                          >
+                            <Trash size={14} weight="bold" aria-hidden="true" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <h2 className="mt-3 text-sm font-bold text-[#0B0B0D]">
+                    {svc.name}{' '}
+                    {!svc.is_active && (
+                      <span className="ml-1 rounded bg-[#F6F6F5] px-1.5 py-0.5 text-[10px] font-semibold text-[#4B4B52]">
+                        Nonaktif
+                      </span>
+                    )}
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[#4B4B52]">{svc.description}</p>
                 </div>
-              </div>
-              <h2 className="mt-3 text-sm font-bold text-[#0B0B0D]">
-                {svc.name}{' '}
-                {!svc.is_active && (
-                  <span className="ml-1 rounded bg-[#F6F6F5] px-1.5 py-0.5 text-[10px] font-semibold text-[#4B4B52]">
-                    Nonaktif
+                <div className="mt-4 flex items-center justify-between border-t border-[#0B0B0D]/8 pt-3 text-xs">
+                  <span className="uppercase text-[#4B4B52]">Prioritas: {svc.default_priority}</span>
+                  <span className="font-bold tabular-nums text-[#0B0B0D]">
+                    {svc.standard_rate_idr > 0 ? formatIDR(svc.standard_rate_idr) : 'Termasuk Kontrak'}
                   </span>
-                )}
-              </h2>
-              <p className="mt-1 text-xs leading-relaxed text-[#4B4B52]">{svc.description}</p>
-              <div className="mt-4 flex items-center justify-between border-t border-[#0B0B0D]/8 pt-3 text-xs">
-                <span className="uppercase text-[#4B4B52]">Prioritas: {svc.default_priority}</span>
-                <span className="font-bold text-[#0B0B0D]">
-                  {svc.standard_rate_idr > 0 ? formatIDR(svc.standard_rate_idr) : 'Termasuk Kontrak'}
-                </span>
-              </div>
-            </article>
-          ))}
+                </div>
+              </article>
+            ))}
+          </div>
+          <PaginationBar
+            page={page}
+            totalItems={filteredCatalog.length}
+            pageSize={CRM_PAGE_SIZE}
+            onPageChange={setPage}
+            itemLabel="layanan"
+          />
         </div>
       )}
 
@@ -950,12 +1131,12 @@ export function CrmPage() {
               </button>
             </div>
             <form onSubmit={handleSaveAccount} className="mt-4 space-y-3.5 text-xs">
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 <div>
                   <label htmlFor="acc-code" className="mb-1 block font-semibold text-[#27272A]">Kode</label>
                   <input id="acc-code" required value={accForm.code} onChange={(e) => setAccForm({ ...accForm, code: e.target.value })} placeholder="ACME" className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white" />
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label htmlFor="acc-name" className="mb-1 block font-semibold text-[#27272A]">Nama Perusahaan</label>
                   <input
                     id="acc-name"
@@ -1181,7 +1362,7 @@ export function CrmPage() {
                 </div>
               </div>
               <div>
-                <label htmlFor="cat-rate" className="mb-1 block font-semibold text-[#27272A]">Tarif Standar (Rp) — 0 jika termasuk kontrak</label>
+                <label htmlFor="cat-rate" className="mb-1 block font-semibold text-[#27272A]">Tarif Standar (Rp), isi 0 jika termasuk kontrak</label>
                 <input id="cat-rate" type="number" min={0} value={catForm.standard_rate_idr} onChange={(e) => setCatForm({ ...catForm, standard_rate_idr: Number(e.target.value) })} className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white" />
               </div>
               <div className="flex flex-wrap gap-4 pt-1">
@@ -1216,20 +1397,20 @@ export function CrmPage() {
               </button>
             </div>
             <form onSubmit={handleSaveContract} className="mt-4 space-y-3.5 text-xs">
-              {/* IMPOR & PELAJARI TEMPLATE .DOCX / .PDF */}
-              <div className="flex flex-col justify-between gap-2 rounded-lg border border-dashed border-[#0B0B0D]/25 bg-[#F6F6F5] p-3.5 sm:flex-row sm:items-center">
+              {/* IMPOR & PELAJARI TEMPLATE .MD / .DOCX / .PDF */}
+              <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-dashed border-[#0B0B0D]/25 bg-[#F6F6F5] p-3.5 sm:flex-row sm:items-center">
                 <div>
-                  <p className="font-bold text-[#0B0B0D]">Pelajari Template Kontrak (.docx / .pdf)</p>
+                  <p className="font-bold text-[#0B0B0D]">Pelajari Template Kontrak (.md / .docx / .pdf)</p>
                   <p className="text-[11px] text-[#4B4B52]">
-                    Unggah contoh kontrak Word/PDF agar AI mengekstrak &amp; mengisi otomatis seluruh pasal di bawah.
+                    Unggah contoh kontrak Markdown, Word, atau PDF agar AI mengekstrak &amp; mengisi otomatis seluruh pasal di bawah.
                   </p>
                 </div>
-                <label className="inline-flex min-h-[36px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-3.5 text-[11px] font-bold text-white hover:bg-[#27272A]">
+                <label className="inline-flex min-h-[42px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#0B0B0D] px-3.5 text-[11px] font-bold text-white hover:bg-[#27272A] sm:min-h-[36px]">
                   <FileArrowUp size={14} weight="bold" aria-hidden="true" />
-                  <span>{isLearningDocx ? 'AI Mempelajari...' : 'Upload .docx / .pdf'}</span>
+                  <span>{isLearningDocx ? 'AI Mempelajari...' : 'Upload .md / .docx / .pdf'}</span>
                   <input
                     type="file"
-                    accept=".docx,.pdf"
+                    accept=".md,.markdown,.txt,.docx,.pdf"
                     disabled={isLearningDocx}
                     onChange={(e) => {
                       const f = e.target.files?.[0] || null
@@ -1272,7 +1453,7 @@ export function CrmPage() {
                   </p>
                 )}
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div>
                   <label htmlFor="con-num" className="mb-1 block font-semibold text-[#27272A]">Nomor Kontrak</label>
                   <input id="con-num" required value={conForm.contract_number} onChange={(e) => setConForm({ ...conForm, contract_number: e.target.value })} placeholder="CTR-2026-001" className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white" />

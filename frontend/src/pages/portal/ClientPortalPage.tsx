@@ -4,6 +4,7 @@ import { ChatCircleText, FileText, PenNib, SignOut } from '@phosphor-icons/react
 import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
 import { ContractDocumentView } from '../../components/ContractDocumentView'
+import { PaginationBar } from '../../components/PaginationBar'
 import {
   createValidatedTicket,
   fetchContracts,
@@ -13,6 +14,8 @@ import {
 } from '../../services/psa'
 import { formatIDR } from '../../services/finance'
 import type { Contract, Invoice, ServiceCatalogItem, Ticket } from '../../types/psa'
+
+const PORTAL_PAGE_SIZE = 5
 
 export function ClientPortalPage() {
   const { profile, isLoading: authLoading } = useMember()
@@ -25,6 +28,10 @@ export function ClientPortalPage() {
   const [viewingContract, setViewingContract] = useState<Contract | null>(null)
   const [docInitialFocus, setDocInitialFocus] = useState<'document' | 'discussion' | 'sign'>('document')
   const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
+
+  const [ticketPage, setTicketPage] = useState(1)
+  const [invoicePage, setInvoicePage] = useState(1)
 
   const [serviceId, setServiceId] = useState('')
   const [title, setTitle] = useState('')
@@ -37,6 +44,7 @@ export function ClientPortalPage() {
 
   const loadPortal = async () => {
     setIsLoading(true)
+    setLoadError(null)
     try {
       const [cons, tkts, invs, svcs] = await Promise.all([
         fetchContracts(),
@@ -47,10 +55,13 @@ export function ClientPortalPage() {
       setContracts(cons)
       setTickets(tkts)
       setInvoices(invs)
-      setCatalog(svcs.filter((s) => s.is_active))
-      if (!serviceId && svcs.length > 0) setServiceId(svcs[0].id)
-    } catch {
-      // Handled gracefully by empty state
+      const activeSvcs = svcs.filter((s) => s.is_active)
+      setCatalog(activeSvcs)
+      if (!serviceId && activeSvcs.length > 0) setServiceId(activeSvcs[0].id)
+      setTicketPage(1)
+      setInvoicePage(1)
+    } catch (err: any) {
+      setLoadError(err?.message || 'Gagal memuat data portal klien. Periksa koneksi Anda.')
     } finally {
       setIsLoading(false)
     }
@@ -68,6 +79,16 @@ export function ClientPortalPage() {
 
   const activeContract = contracts.find((c) => c.status === 'active') || contracts[0]
   const accountId = profile.accountId || activeContract?.account_id
+
+  const ticketPct = activeContract?.monthly_ticket_quota
+    ? Math.min(100, Math.round((activeContract.tickets_used / activeContract.monthly_ticket_quota) * 100))
+    : 0
+  const hourPct = activeContract?.monthly_hour_quota
+    ? Math.min(100, Math.round((Number(activeContract.hours_used) / Number(activeContract.monthly_hour_quota)) * 100))
+    : 0
+
+  const pagedTickets = tickets.slice((ticketPage - 1) * PORTAL_PAGE_SIZE, ticketPage * PORTAL_PAGE_SIZE)
+  const pagedInvoices = invoices.slice((invoicePage - 1) * PORTAL_PAGE_SIZE, invoicePage * PORTAL_PAGE_SIZE)
 
   const handleSubmitTicket = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -95,65 +116,80 @@ export function ClientPortalPage() {
   }
 
   return (
-    <div className="finance-workbench min-h-screen bg-[#F6F6F5] text-[#0B0B0D]">
-      <header className="flex h-16 items-center justify-between border-b border-[#0B0B0D]/10 bg-white px-5 md:px-8">
-        <div className="flex items-center gap-2.5">
-          <img src="/assets/logo/RINZ.png" alt="Rinz Group" width={28} height={28} className="h-7 w-7 object-contain" />
-          <span className="text-sm font-bold text-[#0B0B0D]">RINZ GROUP</span>
-          <span className="rounded bg-[#F6F6F5] px-2 py-0.5 text-[10px] font-bold uppercase text-[#4B4B52]">
-            Client Portal
-          </span>
-        </div>
-        <div className="flex items-center gap-3">
-          {profile.appRole !== 'client' && (
-            <Link to="/" className="min-h-[36px] inline-flex items-center rounded-lg border border-[#0B0B0D]/18 px-3 text-xs font-semibold">
-              Kembali ke Internal
+    <div className="finance-workbench min-h-screen overflow-x-clip bg-[#F6F6F5] text-[#0B0B0D]">
+      <header className="sticky top-0 z-30 border-b border-[#0B0B0D]/10 bg-white">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 md:px-8">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <img
+              src="/assets/logo/RINZ.png"
+              alt="Rinz Group"
+              width={28}
+              height={28}
+              className="h-7 w-7 shrink-0 object-contain"
+            />
+            <span className="truncate text-sm font-bold text-[#0B0B0D]">RINZ GROUP</span>
+            <span className="hidden rounded border border-[#0B0B0D]/12 bg-[#F6F6F5] px-2 py-0.5 text-[10px] font-bold uppercase text-[#4B4B52] sm:inline-block">
+              Client Portal
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {profile.appRole !== 'client' && (
+              <Link
+                to="/"
+                className="inline-flex min-h-[44px] items-center rounded-lg border border-[#0B0B0D]/18 px-3 text-xs font-semibold text-[#0B0B0D] transition-colors hover:bg-[#F6F6F5] sm:min-h-[38px]"
+              >
+                <span className="hidden sm:inline">Kembali ke Internal</span>
+                <span className="sm:hidden">Internal</span>
+              </Link>
+            )}
+            <Link
+              to="/portal/login"
+              onClick={() => import('../../services/supabase').then((s) => s.supabase.auth.signOut())}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-3.5 text-xs font-bold !text-white transition-colors hover:bg-[#27272A] sm:min-h-[38px]"
+            >
+              <SignOut size={15} aria-hidden="true" />
+              <span>Keluar</span>
             </Link>
-          )}
-          <Link
-            to="/portal/login"
-            onClick={() => import('../../services/supabase').then((s) => s.supabase.auth.signOut())}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-3 text-xs font-bold !text-white"
-          >
-            <SignOut size={15} aria-hidden="true" />
-            Keluar
-          </Link>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-6 p-5 md:p-8">
+      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 md:px-8 md:py-8">
         <div>
           <p className="text-xs font-semibold text-[#4B4B52]">Halo, {profile.name}</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#0B0B0D]">
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#0B0B0D] sm:text-3xl">
             Portal Layanan &amp; Tagihan Klien
           </h1>
         </div>
 
+        {loadError && (
+          <div className="flex flex-col justify-between gap-3 rounded-xl border border-[#991B1B]/25 bg-white p-4 text-xs text-[#991B1B] sm:flex-row sm:items-center">
+            <p className="font-semibold">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => void loadPortal()}
+              className="min-h-[44px] shrink-0 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white sm:min-h-[36px]"
+            >
+              Coba Lagi
+            </button>
+          </div>
+        )}
+
         {/* Active Contract Summary */}
-        <section className="on-dark rounded-xl bg-[#0B0B0D] p-6 text-white">
-          {activeContract ? (
-            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-              <div>
-                <p className="text-[11px] font-semibold uppercase text-white/65">Kontrak Aktif</p>
-                <h2 className="mt-1 text-lg font-bold">{activeContract.title}</h2>
-                <p className="text-xs text-white/75">
-                  {activeContract.contract_number} · Berlaku s/d {activeContract.end_date}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-5">
-                <div>
-                  <p className="text-2xl font-bold">
-                    {activeContract.tickets_used}/{activeContract.monthly_ticket_quota}
+        <section className="on-dark rounded-xl bg-[#0B0B0D] p-5 text-white sm:p-6">
+          {isLoading ? (
+            <p className="text-xs text-white/75">Memuat ringkasan kontrak aktif...</p>
+          ) : activeContract ? (
+            <div className="space-y-5">
+              <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase text-white/65">Kontrak Aktif</p>
+                  <h2 className="mt-1 break-words text-lg font-bold sm:text-xl">{activeContract.title}</h2>
+                  <p className="mt-0.5 text-xs text-white/75">
+                    {activeContract.contract_number} · Berlaku s/d {activeContract.end_date}
                   </p>
-                  <p className="text-[11px] text-white/70">Kuota tiket</p>
                 </div>
-                <div>
-                  <p className="text-2xl font-bold">
-                    {Number(activeContract.hours_used).toFixed(1)}/{Number(activeContract.monthly_hour_quota).toFixed(0)}h
-                  </p>
-                  <p className="text-[11px] text-white/70">Kuota jam</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                   {!activeContract.client_signed_at && (
                     <button
                       type="button"
@@ -161,10 +197,10 @@ export function ClientPortalPage() {
                         setDocInitialFocus('discussion')
                         setViewingContract(activeContract)
                       }}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3.5 text-xs font-bold text-white hover:bg-white/20"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-4 text-xs font-bold text-white transition-colors hover:bg-white/20 sm:min-h-[40px] sm:w-auto"
                     >
                       <ChatCircleText size={15} weight="bold" aria-hidden="true" />
-                      Ajukan Diskusi / Usul Revisi
+                      <span>Ajukan Diskusi / Usul Revisi</span>
                     </button>
                   )}
                   <button
@@ -173,20 +209,45 @@ export function ClientPortalPage() {
                       setDocInitialFocus(activeContract.client_signed_at ? 'document' : 'sign')
                       setViewingContract(activeContract)
                     }}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-white px-4 text-xs font-bold text-[#0B0B0D] hover:bg-white/90"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-lg bg-white px-4 text-xs font-bold text-[#0B0B0D] transition-colors hover:bg-white/90 sm:min-h-[40px] sm:w-auto"
                   >
                     {activeContract.client_signed_at ? (
                       <>
                         <FileText size={15} weight="bold" aria-hidden="true" />
-                        Lihat Kontrak (Terkunci · Sah)
+                        <span>Lihat Kontrak (Terkunci · Sah)</span>
                       </>
                     ) : (
                       <>
                         <PenNib size={15} weight="bold" aria-hidden="true" />
-                        Setujui &amp; Tandatangani
+                        <span>Setujui &amp; Tandatangani</span>
                       </>
                     )}
                   </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 border-t border-white/12 pt-4 sm:grid-cols-2">
+                <div>
+                  <div className="flex items-baseline justify-between text-xs">
+                    <span className="text-white/70">Kuota tiket bulanan</span>
+                    <span className="font-bold tabular-nums">
+                      {activeContract.tickets_used} / {activeContract.monthly_ticket_quota}
+                    </span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                    <div className="h-full rounded-full bg-white" style={{ width: `${ticketPct}%` }} />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex items-baseline justify-between text-xs">
+                    <span className="text-white/70">Kuota jam kerja</span>
+                    <span className="font-bold tabular-nums">
+                      {Number(activeContract.hours_used).toFixed(1)} / {Number(activeContract.monthly_hour_quota).toFixed(0)} jam
+                    </span>
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                    <div className="h-full rounded-full bg-white" style={{ width: `${hourPct}%` }} />
+                  </div>
                 </div>
               </div>
             </div>
@@ -197,12 +258,22 @@ export function ClientPortalPage() {
 
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Submit Ticket Form */}
-          <section className="rounded-xl border border-[#0B0B0D]/10 bg-white p-6 lg:col-span-5">
+          <section className="h-fit rounded-xl border border-[#0B0B0D]/10 bg-white p-5 sm:p-6 lg:col-span-5">
             <h2 className="text-sm font-bold text-[#0B0B0D]">Buat Tiket / Request Update Service</h2>
+            <p className="mt-1 text-xs text-[#4B4B52]">
+              Setiap tiket otomatis dihitung terhadap SLA dan kuota kontrak aktif Anda.
+            </p>
             <form onSubmit={handleSubmitTicket} className="mt-4 space-y-3.5 text-xs">
               <div>
-                <label htmlFor="portal-svc" className="mb-1 block font-semibold text-[#27272A]">Jenis Layanan</label>
-                <select id="portal-svc" value={serviceId} onChange={(e) => setServiceId(e.target.value)} className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-sm">
+                <label htmlFor="portal-svc" className="mb-1 block font-semibold text-[#27272A]">
+                  Jenis Layanan
+                </label>
+                <select
+                  id="portal-svc"
+                  value={serviceId}
+                  onChange={(e) => setServiceId(e.target.value)}
+                  className="min-h-[44px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-sm text-[#0B0B0D]"
+                >
                   {catalog.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name} ({s.is_covered_by_retainer ? 'Retainer' : 'Out-of-Scope'})
@@ -211,14 +282,36 @@ export function ClientPortalPage() {
                 </select>
               </div>
               <div>
-                <label htmlFor="portal-title" className="mb-1 block font-semibold text-[#27272A]">Ringkasan Kendala / Permintaan</label>
-                <input id="portal-title" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="mis. Perbaikan form login aplikasi" className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm focus:bg-white" />
+                <label htmlFor="portal-title" className="mb-1 block font-semibold text-[#27272A]">
+                  Ringkasan Kendala / Permintaan
+                </label>
+                <input
+                  id="portal-title"
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="mis. Perbaikan form login aplikasi"
+                  className="min-h-[44px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm text-[#0B0B0D] focus:bg-white"
+                />
               </div>
               <div>
-                <label htmlFor="portal-desc" className="mb-1 block font-semibold text-[#27272A]">Detail</label>
-                <textarea id="portal-desc" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} className="w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] p-3 text-sm focus:bg-white" />
+                <label htmlFor="portal-desc" className="mb-1 block font-semibold text-[#27272A]">
+                  Detail
+                </label>
+                <textarea
+                  id="portal-desc"
+                  rows={3}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Jelaskan langkah reproduksi atau kebutuhan perubahan..."
+                  className="w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] p-3 text-sm text-[#0B0B0D] focus:bg-white"
+                />
               </div>
-              <button type="submit" disabled={isSubmitting || !accountId} className="min-h-[42px] w-full rounded-lg bg-[#0B0B0D] text-xs font-bold text-white disabled:opacity-45">
+              <button
+                type="submit"
+                disabled={isSubmitting || !accountId}
+                className="min-h-[44px] w-full rounded-lg bg-[#0B0B0D] text-xs font-bold text-white transition-colors hover:bg-[#27272A] disabled:cursor-not-allowed disabled:opacity-45"
+              >
                 {isSubmitting ? 'Mengirim...' : 'Kirim Tiket Layanan'}
               </button>
             </form>
@@ -226,70 +319,119 @@ export function ClientPortalPage() {
 
           {/* Tickets + Invoices */}
           <div className="space-y-6 lg:col-span-7">
-            <section className="rounded-xl border border-[#0B0B0D]/10 bg-white p-6">
-              <h2 className="mb-4 text-sm font-bold text-[#0B0B0D]">Tiket Layanan Anda ({tickets.length})</h2>
+            <section className="rounded-xl border border-[#0B0B0D]/10 bg-white p-5 sm:p-6">
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-[#0B0B0D]">Tiket Layanan Anda ({tickets.length})</h2>
+              </div>
               {isLoading ? (
-                <p className="text-xs text-[#4B4B52]">Memuat...</p>
+                <p className="text-xs text-[#4B4B52]">Memuat daftar tiket...</p>
               ) : tickets.length === 0 ? (
-                <p className="text-xs text-[#4B4B52]">Belum ada tiket yang diajukan.</p>
+                <p className="rounded-lg border border-dashed border-[#0B0B0D]/15 bg-[#F6F6F5]/60 p-5 text-center text-xs text-[#4B4B52]">
+                  Belum ada tiket yang diajukan.
+                </p>
               ) : (
-                <div className="divide-y divide-[#0B0B0D]/8">
-                  {tickets.map((t) => (
-                    <div key={t.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-[#0B0B0D]">{t.title}</p>
-                        <p className="text-[11px] text-[#4B4B52]">
-                          {t.ticket_number} · SLA: {t.resolution_due_at ? new Date(t.resolution_due_at).toLocaleDateString('id-ID') : '-'}
-                        </p>
-                      </div>
-                      <span className="shrink-0 rounded bg-[#F6F6F5] px-2 py-0.5 text-[10px] font-bold uppercase text-[#0B0B0D]">
-                        {t.status.replace(/_/g, ' ')}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                <>
+                  <div className="divide-y divide-[#0B0B0D]/8">
+                    {pagedTickets.map((t) => {
+                      const isDone = t.status === 'resolved' || t.status === 'closed'
+                      return (
+                        <div key={t.id} className="flex flex-col justify-between gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center">
+                          <div className="min-w-0">
+                            <p className="break-words text-sm font-bold text-[#0B0B0D]">{t.title}</p>
+                            <p className="mt-0.5 text-[11px] text-[#4B4B52]">
+                              {t.ticket_number} · SLA:{' '}
+                              {t.resolution_due_at ? new Date(t.resolution_due_at).toLocaleDateString('id-ID') : '-'}
+                            </p>
+                          </div>
+                          <span
+                            className={`w-fit shrink-0 rounded px-2.5 py-1 text-[10px] font-bold uppercase ${
+                              isDone
+                                ? 'bg-[#0B0B0D] text-white'
+                                : 'border border-[#0B0B0D]/15 bg-[#F6F6F5] text-[#0B0B0D]'
+                            }`}
+                          >
+                            {t.status.replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                  <PaginationBar
+                    page={ticketPage}
+                    totalItems={tickets.length}
+                    pageSize={PORTAL_PAGE_SIZE}
+                    onPageChange={setTicketPage}
+                    itemLabel="tiket"
+                  />
+                </>
               )}
             </section>
 
-            <section className="rounded-xl border border-[#0B0B0D]/10 bg-white p-6">
+            <section className="rounded-xl border border-[#0B0B0D]/10 bg-white p-5 sm:p-6">
               <h2 className="mb-4 text-sm font-bold text-[#0B0B0D]">Tagihan / Invoices ({invoices.length})</h2>
-              {invoices.length === 0 ? (
-                <p className="text-xs text-[#4B4B52]">Belum ada tagihan.</p>
+              {isLoading ? (
+                <p className="text-xs text-[#4B4B52]">Memuat daftar tagihan...</p>
+              ) : invoices.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-[#0B0B0D]/15 bg-[#F6F6F5]/60 p-5 text-center text-xs text-[#4B4B52]">
+                  Belum ada tagihan.
+                </p>
               ) : (
-                <div className="divide-y divide-[#0B0B0D]/8">
-                  {invoices.map((inv) => {
-                    const paid = Number(inv.paid_amount_idr || 0)
-                    const remaining = Math.max(0, Number(inv.total_idr || 0) - paid)
-                    return (
-                      <div key={inv.id} className="space-y-1.5 py-3 first:pt-0 last:pb-0">
-                        <div className="flex items-center justify-between gap-3">
-                          <div>
-                            <p className="font-mono text-xs font-bold text-[#0B0B0D]">
-                              {inv.invoice_number}
-                              {inv.billing_period ? ` · ${inv.billing_period}` : ''}
-                            </p>
-                            <p className="text-[11px] text-[#4B4B52]">Jatuh tempo: {inv.due_date}</p>
+                <>
+                  <div className="divide-y divide-[#0B0B0D]/8">
+                    {pagedInvoices.map((inv) => {
+                      const paid = Number(inv.paid_amount_idr || 0)
+                      const remaining = Math.max(0, Number(inv.total_idr || 0) - paid)
+                      const isPaid = inv.status === 'paid' || remaining === 0
+                      return (
+                        <div key={inv.id} className="space-y-2 py-3.5 first:pt-0 last:pb-0">
+                          <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
+                            <div className="min-w-0">
+                              <p className="break-all font-mono text-xs font-bold text-[#0B0B0D]">
+                                {inv.invoice_number}
+                                {inv.billing_period ? ` · ${inv.billing_period}` : ''}
+                              </p>
+                              <p className="mt-0.5 text-[11px] text-[#4B4B52]">Jatuh tempo: {inv.due_date}</p>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 sm:block sm:text-right">
+                              <p className="text-sm font-bold tabular-nums text-[#0B0B0D]">
+                                {formatIDR(inv.total_idr)}
+                              </p>
+                              <span
+                                className={`inline-block rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                  isPaid
+                                    ? 'bg-[#0B0B0D] text-white'
+                                    : 'border border-[#0B0B0D]/15 bg-[#F6F6F5] text-[#0B0B0D]'
+                                }`}
+                              >
+                                {inv.status}
+                              </span>
+                            </div>
                           </div>
-                          <div className="text-right">
-                            <p className="text-sm font-bold text-[#0B0B0D]">{formatIDR(inv.total_idr)}</p>
-                            <span className="rounded bg-[#F6F6F5] px-2 py-0.5 text-[10px] font-bold uppercase text-[#0B0B0D]">
-                              {inv.status}
+                          <div className="flex flex-wrap justify-between gap-2 text-[11px] text-[#4B4B52]">
+                            <span>
+                              Sudah diterima: <strong className="tabular-nums text-[#0B0B0D]">{formatIDR(paid)}</strong>
+                            </span>
+                            <span>
+                              Sisa tagihan: <strong className="tabular-nums text-[#0B0B0D]">{formatIDR(remaining)}</strong>
                             </span>
                           </div>
+                          {inv.payment_instructions && remaining > 0 && (
+                            <p className="break-words rounded-lg border border-[#0B0B0D]/10 bg-[#F6F6F5] px-3 py-2 text-[11px] text-[#27272A]">
+                              Transfer ke: <strong>{inv.payment_instructions}</strong>
+                            </p>
+                          )}
                         </div>
-                        <div className="flex flex-wrap justify-between gap-2 text-[11px] text-[#4B4B52]">
-                          <span>Sudah diterima: <strong>{formatIDR(paid)}</strong></span>
-                          <span>Sisa tagihan: <strong className="text-[#0B0B0D]">{formatIDR(remaining)}</strong></span>
-                        </div>
-                        {inv.payment_instructions && remaining > 0 && (
-                          <p className="rounded bg-[#F6F6F5] px-2.5 py-1.5 text-[11px] text-[#27272A]">
-                            Transfer ke: <strong>{inv.payment_instructions}</strong>
-                          </p>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
+                      )
+                    })}
+                  </div>
+                  <PaginationBar
+                    page={invoicePage}
+                    totalItems={invoices.length}
+                    pageSize={PORTAL_PAGE_SIZE}
+                    onPageChange={setInvoicePage}
+                    itemLabel="tagihan"
+                  />
+                </>
               )}
             </section>
           </div>
