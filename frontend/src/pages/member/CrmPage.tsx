@@ -133,6 +133,7 @@ export function CrmPage() {
     ip_ownership_mode: DEFAULT_CONTRACT_TERMS.ip_ownership_mode as IpOwnershipMode,
     nda_duration_years: DEFAULT_CONTRACT_TERMS.nda_duration_years,
     termination_notice_days: DEFAULT_CONTRACT_TERMS.termination_notice_days,
+    included_service_ids: [] as string[],
   })
 
   // Service catalog add/edit modal
@@ -383,6 +384,7 @@ export function CrmPage() {
       ip_ownership_mode: linked ? 'joint_revenue_share' : DEFAULT_CONTRACT_TERMS.ip_ownership_mode,
       nda_duration_years: DEFAULT_CONTRACT_TERMS.nda_duration_years,
       termination_notice_days: DEFAULT_CONTRACT_TERMS.termination_notice_days,
+      included_service_ids: catalog.filter((s) => s.is_active).map((s) => s.id),
     })
     setIsContractModalOpen(true)
   }
@@ -420,6 +422,10 @@ export function CrmPage() {
       ip_ownership_mode: t.ip_ownership_mode,
       nda_duration_years: Number(t.nda_duration_years || 2),
       termination_notice_days: Number(t.termination_notice_days || 30),
+      included_service_ids:
+        Array.isArray(c.contract_terms?.included_service_ids) && c.contract_terms.included_service_ids.length > 0
+          ? c.contract_terms.included_service_ids
+          : catalog.filter((s) => s.is_active).map((s) => s.id),
     })
     setIsContractModalOpen(true)
   }
@@ -490,6 +496,7 @@ export function CrmPage() {
       ip_ownership_mode: conForm.ip_ownership_mode,
       nda_duration_years: Math.max(1, Number(conForm.nda_duration_years) || 2),
       termination_notice_days: Math.max(7, Number(conForm.termination_notice_days) || 30),
+      included_service_ids: conForm.included_service_ids,
     }
     try {
       if (editingContractId) {
@@ -1517,6 +1524,48 @@ export function CrmPage() {
                   <label htmlFor="con-scope" className="mb-1 block font-semibold text-[#27272A]">Bab 2 · Scope &amp; Deliverables Utama</label>
                   <textarea id="con-scope" rows={3} value={conForm.scope_items} onChange={(e) => setConForm({ ...conForm, scope_items: e.target.value })} className="w-full rounded-lg border border-[#0B0B0D]/18 bg-white p-2.5 text-xs" />
                 </div>
+                {catalog.filter((s) => s.is_active).length > 0 && (
+                  <div>
+                    <p className="mb-1.5 font-semibold text-[#27272A]">
+                      Pilihan Jenis Layanan di Portal Klien (Dinamis Mengikuti Kontrak Ini)
+                    </p>
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      {catalog
+                        .filter((s) => s.is_active)
+                        .map((svc) => {
+                          const checked = conForm.included_service_ids.includes(svc.id)
+                          return (
+                            <label
+                              key={svc.id}
+                              className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2 text-[11px] transition-colors ${
+                                checked
+                                  ? 'border-[#0B0B0D] bg-white text-[#0B0B0D]'
+                                  : 'border-[#0B0B0D]/12 bg-white/60 text-[#4B4B52]'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  const next = e.target.checked
+                                    ? [...conForm.included_service_ids, svc.id]
+                                    : conForm.included_service_ids.filter((id) => id !== svc.id)
+                                  setConForm({ ...conForm, included_service_ids: next })
+                                }}
+                                className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[#0B0B0D]"
+                              />
+                              <span className="min-w-0 leading-snug">
+                                <strong className="block truncate">{svc.name}</strong>
+                                <span className="text-[10px] text-[#4B4B52]">
+                                  {svc.is_covered_by_retainer ? 'Retainer / Kemitraan' : 'Out-of-Scope'}
+                                </span>
+                              </span>
+                            </label>
+                          )
+                        })}
+                    </div>
+                  </div>
+                )}
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div>
                     <label htmlFor="con-rinz-resp" className="mb-1 block font-semibold text-[#27272A]">Bab 3 · Tanggung Jawab Rinz Group</label>

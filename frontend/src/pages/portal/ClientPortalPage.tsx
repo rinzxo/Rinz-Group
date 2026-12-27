@@ -6,6 +6,7 @@ import { useUI } from '../../context/UIContext'
 import { ContractDocumentView } from '../../components/ContractDocumentView'
 import { PaginationBar } from '../../components/PaginationBar'
 import { TicketMediaGrid, TicketMediaItem } from '../../components/TicketMediaBlock'
+import { CustomSelect } from '../../components/ui/CustomSelect'
 import {
   createValidatedTicket,
   fetchContracts,
@@ -97,6 +98,43 @@ export function ClientPortalPage() {
 
   const activeContract = contracts.find((c) => c.status === 'active') || contracts[0]
   const accountId = profile.accountId || activeContract?.account_id
+
+  // Dynamic services following active contract's included_service_ids (or full active catalog if unrestricted)
+  const contractIncludedIds = activeContract?.contract_terms?.included_service_ids
+  const hasRestrictedServices = Array.isArray(contractIncludedIds) && contractIncludedIds.length > 0
+  const contractServices = activeContract
+    ? hasRestrictedServices
+      ? catalog.filter((s) => contractIncludedIds.includes(s.id))
+      : catalog
+    : []
+
+  const isRevenueShareOnly =
+    Boolean(activeContract) &&
+    Number(activeContract?.contract_terms?.revenue_share_pct || 0) > 0 &&
+    Number(activeContract?.monthly_retainer_idr || 0) === 0
+
+  const serviceSelectOptions = contractServices.map((s) => {
+    const sublabel = s.is_covered_by_retainer
+      ? isRevenueShareOnly
+        ? 'Termasuk Kemitraan Bagi Hasil · Kuota Kontrak'
+        : 'Termasuk Retainer · Kuota Kontrak'
+      : `Out-of-Scope · ${
+          s.standard_rate_idr > 0
+            ? formatIDR(s.standard_rate_idr)
+            : `Overage ${formatIDR(activeContract?.overage_hourly_rate_idr || 0)}/jam`
+        }`
+    return { value: s.id, label: s.name, sublabel }
+  })
+
+  useEffect(() => {
+    if (contractServices.length === 0) {
+      if (serviceId) setServiceId('')
+      return
+    }
+    if (!contractServices.some((s) => s.id === serviceId)) {
+      setServiceId(contractServices[0].id)
+    }
+  }, [activeContract?.id, catalog.length, hasRestrictedServices])
 
   const ticketPct = activeContract?.monthly_ticket_quota
     ? Math.min(100, Math.round((activeContract.tickets_used / activeContract.monthly_ticket_quota) * 100))
@@ -360,18 +398,25 @@ export function ClientPortalPage() {
                 <label htmlFor="portal-svc" className="mb-1 block font-semibold text-[#27272A]">
                   Jenis Layanan
                 </label>
-                <select
+                <CustomSelect
                   id="portal-svc"
                   value={serviceId}
-                  onChange={(e) => setServiceId(e.target.value)}
-                  className="min-h-[44px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-sm text-[#0B0B0D]"
-                >
-                  {catalog.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.is_covered_by_retainer ? 'Retainer' : 'Out-of-Scope'})
-                    </option>
-                  ))}
-                </select>
+                  onChange={setServiceId}
+                  options={serviceSelectOptions}
+                  disabled={!activeContract || serviceSelectOptions.length === 0}
+                  placeholder={
+                    !activeContract
+                      ? 'Belum ada kontrak aktif'
+                      : 'Pilih jenis layanan sesuai kontrak...'
+                  }
+                />
+                {activeContract && (
+                  <p className="mt-1 text-[10px] text-[#4B4B52]">
+                    {hasRestrictedServices
+                      ? `Menampilkan ${contractServices.length} layanan yang tercakup dalam kontrak ${activeContract.contract_number}.`
+                      : `Menyesuaikan skema kontrak ${activeContract.contract_number}.`}
+                  </p>
+                )}
               </div>
               <div>
                 <label htmlFor="portal-title" className="mb-1 block font-semibold text-[#27272A]">

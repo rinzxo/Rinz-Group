@@ -49,6 +49,7 @@ export const DEFAULT_CONTRACT_TERMS: Required<ContractTerms> = {
   ip_ownership_mode: 'client_full',
   nda_duration_years: 2,
   termination_notice_days: 30,
+  included_service_ids: [],
 }
 
 const REVISION_FIELD_OPTIONS = [

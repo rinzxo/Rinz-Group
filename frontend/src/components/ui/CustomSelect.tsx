@@ -17,6 +17,7 @@ type CustomSelectProps = {
   placeholder?: string
   className?: string
   required?: boolean
+  disabled?: boolean
   size?: 'sm' | 'md'
 }
 
@@ -28,6 +29,7 @@ export function CustomSelect({
   placeholder = 'Pilih opsi...',
   className = '',
   required,
+  disabled = false,
   size = 'md',
 }: CustomSelectProps) {
   const [isOpen, setIsOpen] = useState(false)
@@ -106,13 +108,15 @@ export function CustomSelect({
       <button
         id={id}
         type="button"
+        disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         onClick={() => {
+          if (disabled) return
           updatePosition()
           setIsOpen((prev) => !prev)
         }}
-        className={`flex w-full items-center justify-between gap-2 rounded-lg border text-left transition-colors outline-none ${
+        className={`flex w-full items-center justify-between gap-2 rounded-lg border text-left transition-colors outline-none disabled:cursor-not-allowed disabled:opacity-55 ${
           size === 'sm' ? 'min-h-[38px] px-3 py-1.5 text-xs' : 'min-h-[42px] px-3.5 py-2 text-sm'
         } ${
           isOpen

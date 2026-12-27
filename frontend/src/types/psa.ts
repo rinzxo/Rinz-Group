@@ -70,6 +70,7 @@ export type ContractTerms = {
   ip_ownership_mode?: IpOwnershipMode
   nda_duration_years?: number
   termination_notice_days?: number
+  included_service_ids?: string[]
 }
 
 export type ContractComment = {
