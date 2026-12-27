@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Check, Copy, FileText, Key, PencilSimple, Plus, Trash, X } from '@phosphor-icons/react'
 import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
-import { ContractDocumentView } from '../../components/ContractDocumentView'
+import { ContractDocumentView, DEFAULT_CONTRACT_TERMS } from '../../components/ContractDocumentView'
 import {
   createAccount,
   createContract,
@@ -16,12 +16,14 @@ import {
   provisionClientPortalAccount,
   saveServiceCatalogItem,
   updateAccount,
+  updateContract,
 } from '../../services/psa'
 import { formatIDR } from '../../services/finance'
 import type {
   Account,
   Contract,
   ExternalBusinessAsset,
+  IpOwnershipMode,
   PriorityLevel,
   ServiceCatalogItem,
   ServiceCategory,
@@ -99,6 +101,7 @@ export function CrmPage() {
 
   // Contract modal & A4 viewer
   const [isContractModalOpen, setIsContractModalOpen] = useState(false)
+  const [editingContractId, setEditingContractId] = useState<string | null>(null)
   const [viewingContract, setViewingContract] = useState<Contract | null>(null)
   const [conForm, setConForm] = useState({
     account_id: '',
@@ -113,6 +116,14 @@ export function CrmPage() {
     monthly_retainer_idr: 5000000,
     overage_hourly_rate_idr: 250000,
     custom_clauses: '',
+    scope_items: DEFAULT_CONTRACT_TERMS.scope_items,
+    out_of_scope_policy: DEFAULT_CONTRACT_TERMS.out_of_scope_policy,
+    rinz_responsibilities: DEFAULT_CONTRACT_TERMS.rinz_responsibilities,
+    client_responsibilities: DEFAULT_CONTRACT_TERMS.client_responsibilities,
+    payment_terms: DEFAULT_CONTRACT_TERMS.payment_terms,
+    ip_ownership_mode: DEFAULT_CONTRACT_TERMS.ip_ownership_mode as IpOwnershipMode,
+    nda_duration_years: DEFAULT_CONTRACT_TERMS.nda_duration_years,
+    termination_notice_days: DEFAULT_CONTRACT_TERMS.termination_notice_days,
   })
 
   // Service catalog add/edit modal
@@ -335,22 +346,119 @@ export function CrmPage() {
     }
   }
 
+  const openNewContractModal = () => {
+    setEditingContractId(null)
+    setConForm({
+      account_id: accounts[0]?.id || '',
+      contract_number: '',
+      title: '',
+      sla_policy_id: slas[0]?.id || '',
+      status: 'active',
+      start_date: new Date().toISOString().slice(0, 10),
+      end_date: new Date(Date.now() + 365 * 86400000).toISOString().slice(0, 10),
+      monthly_ticket_quota: 15,
+      monthly_hour_quota: 25,
+      monthly_retainer_idr: 0,
+      overage_hourly_rate_idr: 250000,
+      custom_clauses: '',
+      scope_items: DEFAULT_CONTRACT_TERMS.scope_items,
+      out_of_scope_policy: DEFAULT_CONTRACT_TERMS.out_of_scope_policy,
+      rinz_responsibilities: DEFAULT_CONTRACT_TERMS.rinz_responsibilities,
+      client_responsibilities: DEFAULT_CONTRACT_TERMS.client_responsibilities,
+      payment_terms: DEFAULT_CONTRACT_TERMS.payment_terms,
+      ip_ownership_mode: DEFAULT_CONTRACT_TERMS.ip_ownership_mode,
+      nda_duration_years: DEFAULT_CONTRACT_TERMS.nda_duration_years,
+      termination_notice_days: DEFAULT_CONTRACT_TERMS.termination_notice_days,
+    })
+    setIsContractModalOpen(true)
+  }
+
+  const openEditContractModal = (c: Contract) => {
+    if (c.client_signed_at) {
+      void showAlert('Kontrak ini sudah ditandatangani klien dan terkunci otomatis.', 'Terkunci')
+      return
+    }
+    const t = { ...DEFAULT_CONTRACT_TERMS, ...(c.contract_terms || {}) }
+    setEditingContractId(c.id)
+    setConForm({
+      account_id: c.account_id,
+      contract_number: c.contract_number,
+      title: c.title,
+      sla_policy_id: c.sla_policy_id || '',
+      status: c.status,
+      start_date: c.start_date,
+      end_date: c.end_date,
+      monthly_ticket_quota: c.monthly_ticket_quota,
+      monthly_hour_quota: Number(c.monthly_hour_quota),
+      monthly_retainer_idr: Number(c.monthly_retainer_idr),
+      overage_hourly_rate_idr: Number(c.overage_hourly_rate_idr),
+      custom_clauses: c.custom_clauses || '',
+      scope_items: t.scope_items,
+      out_of_scope_policy: t.out_of_scope_policy,
+      rinz_responsibilities: t.rinz_responsibilities,
+      client_responsibilities: t.client_responsibilities,
+      payment_terms: t.payment_terms,
+      ip_ownership_mode: t.ip_ownership_mode,
+      nda_duration_years: Number(t.nda_duration_years || 2),
+      termination_notice_days: Number(t.termination_notice_days || 30),
+    })
+    setIsContractModalOpen(true)
+  }
+
   const handleSaveContract = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!conForm.account_id || !conForm.contract_number.trim() || !conForm.title.trim()) return
     setIsSaving(true)
+    const contractTerms = {
+      scope_items: conForm.scope_items.trim(),
+      out_of_scope_policy: conForm.out_of_scope_policy.trim(),
+      rinz_responsibilities: conForm.rinz_responsibilities.trim(),
+      client_responsibilities: conForm.client_responsibilities.trim(),
+      payment_terms: conForm.payment_terms.trim(),
+      ip_ownership_mode: conForm.ip_ownership_mode,
+      nda_duration_years: Math.max(1, Number(conForm.nda_duration_years) || 2),
+      termination_notice_days: Math.max(7, Number(conForm.termination_notice_days) || 30),
+    }
     try {
-      const created = await createContract({
-        ...conForm,
-        contract_number: conForm.contract_number.trim().toUpperCase(),
-        title: conForm.title.trim(),
-        sla_policy_id: conForm.sla_policy_id || null,
-        created_by: profile?.id || null,
-      })
-      setContracts((prev) => [created, ...prev])
+      if (editingContractId) {
+        const updated = await updateContract(editingContractId, {
+          account_id: conForm.account_id,
+          contract_number: conForm.contract_number.trim().toUpperCase(),
+          title: conForm.title.trim(),
+          sla_policy_id: conForm.sla_policy_id || null,
+          status: conForm.status,
+          start_date: conForm.start_date,
+          end_date: conForm.end_date,
+          monthly_ticket_quota: conForm.monthly_ticket_quota,
+          monthly_hour_quota: conForm.monthly_hour_quota,
+          monthly_retainer_idr: conForm.monthly_retainer_idr,
+          overage_hourly_rate_idr: conForm.overage_hourly_rate_idr,
+          custom_clauses: conForm.custom_clauses.trim(),
+          contract_terms: contractTerms,
+        })
+        setContracts((prev) => prev.map((x) => (x.id === updated.id ? updated : x)))
+      } else {
+        const created = await createContract({
+          account_id: conForm.account_id,
+          contract_number: conForm.contract_number.trim().toUpperCase(),
+          title: conForm.title.trim(),
+          sla_policy_id: conForm.sla_policy_id || null,
+          status: conForm.status,
+          start_date: conForm.start_date,
+          end_date: conForm.end_date,
+          monthly_ticket_quota: conForm.monthly_ticket_quota,
+          monthly_hour_quota: conForm.monthly_hour_quota,
+          monthly_retainer_idr: conForm.monthly_retainer_idr,
+          overage_hourly_rate_idr: conForm.overage_hourly_rate_idr,
+          custom_clauses: conForm.custom_clauses.trim(),
+          contract_terms: contractTerms,
+          created_by: profile?.id || null,
+        })
+        setContracts((prev) => [created, ...prev])
+      }
       setIsContractModalOpen(false)
     } catch (err: any) {
-      await showAlert('Gagal membuat kontrak: ' + err.message, 'Error')
+      await showAlert('Gagal menyimpan kontrak: ' + err.message, 'Error')
     } finally {
       setIsSaving(false)
     }
@@ -496,7 +604,7 @@ export function CrmPage() {
           {canManageContracts && tab === 'contracts' && (
             <button
               type="button"
-              onClick={() => setIsContractModalOpen(true)}
+              onClick={openNewContractModal}
               disabled={accounts.length === 0}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white hover:bg-[#27272A] disabled:opacity-45"
             >
@@ -674,16 +782,29 @@ export function CrmPage() {
                       })()}
                     </td>
                     <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => setViewingContract(c)}
-                        className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#0B0B0D]/15 bg-white px-3 text-[11px] font-bold text-[#0B0B0D] hover:bg-[#0B0B0D] hover:text-white"
-                      >
-                        <FileText size={13} weight="bold" aria-hidden="true" />
-                        Dokumen A4
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        {canManageContracts && !c.client_signed_at && (
+                          <button
+                            type="button"
+                            onClick={() => openEditContractModal(c)}
+                            aria-label={`Edit kontrak ${c.title}`}
+                            title="Edit isi & pasal kontrak"
+                            className="inline-flex min-h-[32px] items-center justify-center rounded-lg border border-[#0B0B0D]/15 bg-white px-2 text-[#4B4B52] hover:bg-[#F6F6F5] hover:text-[#0B0B0D]"
+                          >
+                            <PencilSimple size={13} weight="bold" aria-hidden="true" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setViewingContract(c)}
+                          className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-[#0B0B0D]/15 bg-white px-3 text-[11px] font-bold text-[#0B0B0D] hover:bg-[#0B0B0D] hover:text-white"
+                        >
+                          <FileText size={13} weight="bold" aria-hidden="true" />
+                          Dokumen &amp; Diskusi
+                        </button>
+                      </div>
                       <p className="mt-1 text-[10px] font-semibold text-[#4B4B52]">
-                        {c.client_signed_at ? `TTD: ${c.client_signer_name}` : 'Menunggu TTD Klien'}
+                        {c.client_signed_at ? `Terkunci · TTD: ${c.client_signer_name}` : 'Terbuka untuk Diskusi / TTD'}
                       </p>
                     </td>
                   </tr>
@@ -1019,7 +1140,9 @@ export function CrmPage() {
         <div role="dialog" aria-modal="true" aria-labelledby="new-con-title" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-[#0B0B0D]/12 bg-white p-6 text-[#0B0B0D] shadow-xl">
             <div className="flex items-center justify-between">
-              <h2 id="new-con-title" className="text-lg font-bold">Buat Kontrak &amp; Aturan SLA</h2>
+              <h2 id="new-con-title" className="text-lg font-bold">
+                {editingContractId ? 'Edit Kontrak & Formula Pasal' : 'Buat Kontrak Kemitraan Dua Arah'}
+              </h2>
               <button type="button" onClick={() => setIsContractModalOpen(false)} aria-label="Tutup modal" className="flex h-9 w-9 items-center justify-center rounded-lg hover:bg-[#F6F6F5]">
                 <X size={18} weight="bold" aria-hidden="true" />
               </button>
@@ -1087,6 +1210,45 @@ export function CrmPage() {
                   <input id="con-ovr" type="number" min={0} value={conForm.overage_hourly_rate_idr} onChange={(e) => setConForm({ ...conForm, overage_hourly_rate_idr: Number(e.target.value) })} className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3 text-sm" />
                 </div>
               </div>
+              <div className="space-y-3 rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] p-3.5">
+                <p className="text-xs font-bold text-[#0B0B0D]">Formula Pasal Kemitraan Dua Arah (Bisa Didiskusikan Klien)</p>
+                <div>
+                  <label htmlFor="con-scope" className="mb-1 block font-semibold text-[#27272A]">Bab 2 · Scope &amp; Deliverables Utama</label>
+                  <textarea id="con-scope" rows={3} value={conForm.scope_items} onChange={(e) => setConForm({ ...conForm, scope_items: e.target.value })} className="w-full rounded-lg border border-[#0B0B0D]/18 bg-white p-2.5 text-xs" />
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="con-rinz-resp" className="mb-1 block font-semibold text-[#27272A]">Bab 3 · Tanggung Jawab Rinz Group</label>
+                    <textarea id="con-rinz-resp" rows={3} value={conForm.rinz_responsibilities} onChange={(e) => setConForm({ ...conForm, rinz_responsibilities: e.target.value })} className="w-full rounded-lg border border-[#0B0B0D]/18 bg-white p-2.5 text-xs" />
+                  </div>
+                  <div>
+                    <label htmlFor="con-client-resp" className="mb-1 block font-semibold text-[#27272A]">Bab 3 · Tanggung Jawab &amp; Hak Klien</label>
+                    <textarea id="con-client-resp" rows={3} value={conForm.client_responsibilities} onChange={(e) => setConForm({ ...conForm, client_responsibilities: e.target.value })} className="w-full rounded-lg border border-[#0B0B0D]/18 bg-white p-2.5 text-xs" />
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="con-pay-terms" className="mb-1 block font-semibold text-[#27272A]">Bab 4 · Termin Pembayaran &amp; Transparansi Uang</label>
+                  <textarea id="con-pay-terms" rows={2} value={conForm.payment_terms} onChange={(e) => setConForm({ ...conForm, payment_terms: e.target.value })} className="w-full rounded-lg border border-[#0B0B0D]/18 bg-white p-2.5 text-xs" />
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div>
+                    <label htmlFor="con-ip" className="mb-1 block font-semibold text-[#27272A]">Bab 5 · Kepemilikan IP / HKI</label>
+                    <select id="con-ip" value={conForm.ip_ownership_mode} onChange={(e) => setConForm({ ...conForm, ip_ownership_mode: e.target.value as IpOwnershipMode })} className="min-h-[38px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-2.5 text-xs">
+                      <option value="client_full">Milik Penuh Klien (Lunas)</option>
+                      <option value="joint_revenue_share">Joint IP (Bagi Hasil)</option>
+                      <option value="rinz_licensed">Lisensi Penggunaan</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="con-nda" className="mb-1 block font-semibold text-[#27272A]">Mutual NDA (Tahun)</label>
+                    <input id="con-nda" type="number" min={1} max={10} value={conForm.nda_duration_years} onChange={(e) => setConForm({ ...conForm, nda_duration_years: Number(e.target.value) })} className="min-h-[38px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-2.5 text-xs" />
+                  </div>
+                  <div>
+                    <label htmlFor="con-notice" className="mb-1 block font-semibold text-[#27272A]">Notice Akhir (Hari)</label>
+                    <input id="con-notice" type="number" min={7} max={180} value={conForm.termination_notice_days} onChange={(e) => setConForm({ ...conForm, termination_notice_days: Number(e.target.value) })} className="min-h-[38px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-2.5 text-xs" />
+                  </div>
+                </div>
+              </div>
               <div>
                 <label htmlFor="con-clauses" className="mb-1 block font-semibold text-[#27272A]">
                   Pasal / Ketentuan Tambahan (Opsional)
@@ -1108,7 +1270,7 @@ export function CrmPage() {
           </div>
         </div>
       )}
-      {/* VIEWER DOKUMEN KONTRAK RESMI A4 */}
+      {/* VIEWER DOKUMEN KONTRAK RESMI A4 + DISKUSI REVISI */}
       {viewingContract && (
         <ContractDocumentView
           contract={viewingContract}
@@ -1118,6 +1280,11 @@ export function CrmPage() {
               ? assetById.get(accountById.get(viewingContract.account_id)!.business_asset_id!)
               : undefined
           }
+          canManageRevision={canManageContracts}
+          onContractUpdated={(updated) => {
+            setViewingContract(updated)
+            setContracts((prev) => prev.map((x) => (x.id === updated.id ? updated : x)))
+          }}
           onClose={() => setViewingContract(null)}
         />
       )}

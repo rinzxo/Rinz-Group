@@ -1,17 +1,65 @@
 import { useEffect, useRef, useState } from 'react'
-import { CheckCircle, Eraser, PenNib, Printer, UploadSimple, X } from '@phosphor-icons/react'
+import {
+  ChatCircleText,
+  Check,
+  CheckCircle,
+  Eraser,
+  LockSimple,
+  PenNib,
+  Printer,
+  UploadSimple,
+  X,
+} from '@phosphor-icons/react'
 import { formatIDR } from '../services/finance'
-import { signClientContract } from '../services/psa'
+import {
+  fetchContractComments,
+  postContractComment,
+  resolveContractRevision,
+  signClientContract,
+} from '../services/psa'
+import { useMember } from '../context/MemberContext'
 import { useUI } from '../context/UIContext'
-import type { Contract, ExternalBusinessAsset } from '../types/psa'
+import type { Contract, ContractComment, ContractTerms, ExternalBusinessAsset, IpOwnershipMode } from '../types/psa'
 
-type Props = {
-  contract: Contract
-  clientName: string
-  linkedAsset?: ExternalBusinessAsset
-  canSign?: boolean
-  onSigned?: (updated: Contract) => void
-  onClose: () => void
+export const DEFAULT_CONTRACT_TERMS: Required<ContractTerms> = {
+  scope_items:
+    '1. Pemeliharaan rutin, perbaikan bug, dan pembaruan fitur minor sesuai katalog layanan.\n2. Pemantauan stabilitas sistem dan dukungan teknis melalui Client Portal resmi.\n3. Laporan progres berkala dan dokumentasi setiap pekerjaan yang diselesaikan.',
+  out_of_scope_policy:
+    'Pekerjaan di luar ruang lingkup utama atau melebihi kuota bulanan hanya akan dikerjakan setelah kedua belah pihak menyepakati estimasi waktu dan biaya secara tertulis terlebih dahulu (tidak ada tagihan mendadak).',
+  rinz_responsibilities:
+    '1. Menjaga kualitas pengerjaan, keamanan sistem, dan memenuhi target waktu respons SLA.\n2. Memberikan transparansi progres, jam kerja, dan laporan keuangan/bagi hasil secara terbuka.\n3. Menanggapi masukan serta permintaan revisi dari Pihak Kedua secara konstruktif.',
+  client_responsibilities:
+    '1. Menyediakan akses, materi, informasi, dan umpan balik yang dibutuhkan tepat waktu agar jadwal tidak terhambat.\n2. Berhak meninjau hasil pekerjaan, mengajukan catatan diskusi, serta meminta klarifikasi tagihan.\n3. Melaksanakan komitmen pembayaran atau rekonsiliasi bagi hasil sesuai termin yang disepakati.',
+  payment_terms:
+    'Tagihan diterbitkan secara transparan melalui ERP Billing Rinz Group dengan termin pembayaran Net 14 hari kalender sejak invoice diterima. Untuk skema bagi hasil, rekonsiliasi omzet/profit dilakukan bersama setiap akhir bulan sebelum penarikan.',
+  ip_ownership_mode: 'client_full',
+  nda_duration_years: 2,
+  termination_notice_days: 30,
+}
+
+const REVISION_FIELD_OPTIONS = [
+  { value: '', label: 'Diskusi Umum (Tanpa Ubah Isi Otomatis)' },
+  { value: 'scope_items', label: 'Bab 2: Ruang Lingkup & Deliverables (In-Scope)' },
+  { value: 'out_of_scope_policy', label: 'Bab 2: Aturan Di Luar Scope (Out-of-Scope)' },
+  { value: 'rinz_responsibilities', label: 'Bab 3: Tanggung Jawab Rinz Group' },
+  { value: 'client_responsibilities', label: 'Bab 3: Tanggung Jawab Klien' },
+  { value: 'payment_terms', label: 'Bab 4: Termin Pembayaran & Rekonsiliasi' },
+  { value: 'ip_ownership_mode', label: 'Bab 5: Skema Kepemilikan HKI / IP' },
+  { value: 'nda_duration_years', label: 'Bab 5: Durasi Mutual NDA (Tahun)' },
+  { value: 'termination_notice_days', label: 'Bab 6: Notice Pengakhiran (Hari)' },
+  { value: 'custom_clauses', label: 'Bab 6: Ketentuan Khusus / Addendum' },
+]
+
+function ipOwnershipCopy(mode: IpOwnershipMode, clientName: string, linkedAsset?: ExternalBusinessAsset): string {
+  if (mode === 'joint_revenue_share') {
+    return `Seluruh aset digital, kode sumber, dan pengembangan yang dihasilkan dalam skema kemitraan ini dimiliki secara bersama (Joint IP) antara Rinz Group Inovasi dan ${clientName} sesuai proporsi kemitraan${
+      linkedAsset ? ` (${Number(linkedAsset.ownership_pct)}% porsi Rinz Group pada ${linkedAsset.name})` : ''
+    }, dan pemanfaatannya di luar ekosistem bersama wajib disepakati tertulis oleh kedua belah pihak.`
+  }
+  if (mode === 'rinz_licensed') {
+    return `Komponen inti, kerangka kerja, dan platform milik Rinz Group Inovasi tetap menjadi Hak Kekayaan Intelektual PIHAK PERTAMA, sementara ${clientName} memperoleh lisensi penggunaan penuh non-eksklusif selama masa kerja sama aktif untuk seluruh kebutuhan operasional bisnisnya.`
+  }
+  return `Seluruh hasil karya, kode sumber khusus, desain, dan aset kustom yang dibangun khusus untuk ${clientName} menjadi hak milik penuh PIHAK KEDUA setelah kewajiban pembayaran terkait diselesaikan, dengan tetap menghormati pustaka open-source atau modul internal generik milik PIHAK PERTAMA.`
 }
 
 function fmtLongDate(dateStr?: string | null): string {
@@ -20,17 +68,35 @@ function fmtLongDate(dateStr?: string | null): string {
   return d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
 }
 
+type Props = {
+  contract: Contract
+  clientName: string
+  linkedAsset?: ExternalBusinessAsset
+  canSign?: boolean
+  canManageRevision?: boolean
+  initialFocus?: 'document' | 'discussion' | 'sign'
+  onSigned?: (updated: Contract) => void
+  onContractUpdated?: (updated: Contract) => void
+  onClose: () => void
+}
+
 export function ContractDocumentView({
   contract,
   clientName,
   linkedAsset,
   canSign = false,
+  canManageRevision = false,
+  initialFocus = 'document',
   onSigned,
+  onContractUpdated,
   onClose,
 }: Props) {
+  const { profile } = useMember()
   const { showAlert } = useUI()
   const printRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const discussionRef = useRef<HTMLDivElement>(null)
+  const signRef = useRef<HTMLFormElement>(null)
 
   const [signMode, setSignMode] = useState<'draw' | 'upload'>('draw')
   const [signerName, setSignerName] = useState(contract.client_signer_name || '')
@@ -39,6 +105,23 @@ export function ContractDocumentView({
   const [isDrawing, setIsDrawing] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
+  // Collaborative discussion & live revision state
+  const [comments, setComments] = useState<ContractComment[]>([])
+  const [loadingComments, setLoadingComments] = useState(true)
+  const [sectionField, setSectionField] = useState('')
+  const [commentMsg, setCommentMsg] = useState('')
+  const [proposedVal, setProposedVal] = useState('')
+  const [isPostingComment, setIsPostingComment] = useState(false)
+  const [resolvingId, setResolvingId] = useState<string | null>(null)
+
+  const terms: Required<ContractTerms> = {
+    ...DEFAULT_CONTRACT_TERMS,
+    ...(contract.contract_terms || {}),
+  }
+
+  const isSigned = Boolean(contract.client_signed_at && contract.client_signature_url)
+  const docDateLabel = fmtLongDate(contract.start_date)
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
@@ -46,6 +129,93 @@ export function ContractDocumentView({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
+
+  useEffect(() => {
+    let active = true
+    ;(async () => {
+      setLoadingComments(true)
+      try {
+        const list = await fetchContractComments(contract.id)
+        if (active) setComments(list)
+      } catch {
+        // Ignore if table not yet created
+      } finally {
+        if (active) setLoadingComments(false)
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [contract.id])
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (initialFocus === 'discussion') discussionRef.current?.scrollIntoView({ behavior: 'smooth' })
+      else if (initialFocus === 'sign') signRef.current?.scrollIntoView({ behavior: 'smooth' })
+    }, 120)
+    return () => clearTimeout(t)
+  }, [initialFocus])
+
+  const handlePostComment = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!commentMsg.trim()) return
+    setIsPostingComment(true)
+    try {
+      const label =
+        REVISION_FIELD_OPTIONS.find((o) => o.value === sectionField)?.label || 'Diskusi Umum'
+      const created = await postContractComment({
+        contractId: contract.id,
+        authorId: profile?.id || null,
+        authorName: profile?.name || clientName,
+        authorRole: profile?.appRole || 'client',
+        sectionRef: label,
+        message: commentMsg.trim(),
+        proposedField: sectionField,
+        proposedValue: sectionField ? proposedVal.trim() : '',
+      })
+      setComments((prev) => [...prev, created])
+      setCommentMsg('')
+      setProposedVal('')
+      setSectionField('')
+    } catch (err: any) {
+      await showAlert(
+        'Gagal mengirim catatan diskusi: ' +
+          (err.message || 'Pastikan supabase_contract_negotiation.sql sudah dijalankan di Supabase.'),
+        'Error'
+      )
+    } finally {
+      setIsPostingComment(false)
+    }
+  }
+
+  const handleResolveRevision = async (comment: ContractComment, decision: 'approved' | 'rejected') => {
+    setResolvingId(comment.id)
+    try {
+      const updated = await resolveContractRevision(comment.id, decision)
+      setComments((prev) =>
+        prev.map((c) =>
+          c.id === comment.id ? { ...c, status: decision, resolved_at: new Date().toISOString() } : c
+        )
+      )
+      const merged: Contract = {
+        ...contract,
+        ...updated,
+        accounts: contract.accounts,
+        sla_policies: contract.sla_policies,
+      }
+      onContractUpdated?.(merged)
+      if (decision === 'approved') {
+        await showAlert(
+          'Revisi disetujui dan isi dokumen kontrak langsung diperbarui secara otomatis.',
+          'Revisi Diterapkan'
+        )
+      }
+    } catch (err: any) {
+      await showAlert('Gagal memproses revisi: ' + (err.message || 'Unknown error'), 'Error')
+    } finally {
+      setResolvingId(null)
+    }
+  }
 
   const getPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current!
@@ -82,15 +252,12 @@ export function ContractDocumentView({
     ctx.stroke()
   }
 
-  const endDraw = () => {
-    setIsDrawing(false)
-  }
+  const endDraw = () => setIsDrawing(false)
 
   const clearCanvas = () => {
     const canvas = canvasRef.current
     if (!canvas) return
-    const ctx = canvas.getContext('2d')
-    ctx?.clearRect(0, 0, canvas.width, canvas.height)
+    canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height)
     setHasDrawn(false)
   }
 
@@ -149,14 +316,21 @@ export function ContractDocumentView({
         signerName: cleanName,
         signatureData: sigData,
       })
-      onSigned?.({
+      const merged: Contract = {
         ...contract,
         ...updated,
         client_signer_name: updated.client_signer_name || cleanName,
         client_signature_url: updated.client_signature_url || sigData,
         client_signed_at: updated.client_signed_at || new Date().toISOString(),
-      })
-      await showAlert('Kontrak berhasil ditandatangani secara elektronik dan ditempel ke dokumen resmi.', 'Kontrak Sah')
+        accounts: contract.accounts,
+        sla_policies: contract.sla_policies,
+      }
+      onSigned?.(merged)
+      onContractUpdated?.(merged)
+      await showAlert(
+        'Kontrak berhasil ditandatangani secara elektronik, ditempel ke dokumen resmi, dan dikunci otomatis.',
+        'Kontrak Sah & Terkunci'
+      )
     } catch (err: any) {
       await showAlert('Gagal menyimpan tanda tangan: ' + (err.message || 'Unknown error'), 'Error')
     } finally {
@@ -191,14 +365,11 @@ export function ContractDocumentView({
     setTimeout(() => win.print(), 300)
   }
 
-  const isSigned = Boolean(contract.client_signed_at && contract.client_signature_url)
-  const docDateLabel = fmtLongDate(contract.start_date)
-
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Dokumen Kontrak Resmi Rinz Group"
+      aria-label="Dokumen Perjanjian Kemitraan Resmi Rinz Group"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-5"
       onClick={onClose}
     >
@@ -207,16 +378,35 @@ export function ContractDocumentView({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="flex shrink-0 items-center justify-between border-b border-[#0B0B0D]/10 px-5 py-3.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#0B0B0D]/10 px-5 py-3.5">
           <div>
-            <h2 className="text-sm font-bold text-[#0B0B0D]">Dokumen Kontrak Resmi · {contract.contract_number}</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-bold text-[#0B0B0D]">
+                Perjanjian Kemitraan · {contract.contract_number}
+              </h2>
+              {isSigned && (
+                <span className="inline-flex items-center gap-1 rounded bg-[#0B0B0D] px-2 py-0.5 text-[10px] font-bold text-white">
+                  <LockSimple size={11} weight="bold" /> Terkunci (Sah)
+                </span>
+              )}
+            </div>
             <p className="text-[11px] text-[#4B4B52]">
               {isSigned
                 ? `Ditandatangani oleh ${contract.client_signer_name} pada ${fmtLongDate(contract.client_signed_at)}`
-                : 'Format standar resmi Rinz Group Inovasi (A4 Print-Ready)'}
+                : 'Draf kolaboratif dua arah — silakan diskusikan pasal atau ajukan revisi sebelum tanda tangan'}
             </p>
           </div>
           <div className="flex items-center gap-2">
+            {!isSigned && (
+              <button
+                type="button"
+                onClick={() => discussionRef.current?.scrollIntoView({ behavior: 'smooth' })}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-xs font-semibold text-[#0B0B0D] hover:bg-[#F6F6F5]"
+              >
+                <ChatCircleText size={15} weight="bold" aria-hidden="true" />
+                Diskusi ({comments.length})
+              </button>
+            )}
             <button
               type="button"
               onClick={handlePrint}
@@ -236,9 +426,9 @@ export function ContractDocumentView({
           </div>
         </div>
 
-        {/* Scrollable Body: A4 Paper + Optional Client Signature Panel */}
+        {/* Scrollable Body */}
         <div className="flex-1 space-y-6 overflow-y-auto bg-[#F6F6F5] p-4 sm:p-6">
-          {/* A4 PAPER MATCHING OFFICIAL RINZ GROUP PDF STYLE */}
+          {/* A4 PAPER: 6-CHAPTER COLLABORATIVE RINZ GROUP FORMAT */}
           <div
             ref={printRef}
             style={{
@@ -246,11 +436,11 @@ export function ContractDocumentView({
               color: '#000000',
               backgroundColor: '#FFFFFF',
               lineHeight: 1.55,
-              fontSize: '14.5px',
+              fontSize: '14px',
             }}
             className="mx-auto max-w-[210mm] rounded-lg border border-[#0B0B0D]/12 bg-white px-7 py-8 shadow-xs sm:px-14 sm:py-12"
           >
-            {/* KOP SURAT RESMI RINZ GROUP (Exact Sample Layout) */}
+            {/* KOP SURAT RESMI RINZ GROUP */}
             <div
               style={{
                 display: 'flex',
@@ -268,10 +458,10 @@ export function ContractDocumentView({
                 style={{ width: '58px', height: '58px', objectFit: 'contain', flexShrink: 0 }}
               />
               <div style={{ flex: 1, textAlign: 'center' }}>
-                <div style={{ fontSize: '16px', fontWeight: 800, letterSpacing: '0.02em', lineHeight: 1.25 }}>
-                  PERJANJIAN KERJA SAMA &amp; KONTRAK LAYANAN
+                <div style={{ fontSize: '15.5px', fontWeight: 800, letterSpacing: '0.02em', lineHeight: 1.25 }}>
+                  PERJANJIAN KERJA SAMA &amp; KEMITRAAN LAYANAN
                 </div>
-                <div style={{ fontSize: '15px', fontWeight: 800, letterSpacing: '0.02em', lineHeight: 1.25 }}>
+                <div style={{ fontSize: '14.5px', fontWeight: 800, letterSpacing: '0.02em', lineHeight: 1.25 }}>
                   RINZ GROUP INOVASI
                 </div>
                 <div style={{ fontSize: '10.5px', marginTop: '4px', lineHeight: 1.35 }}>
@@ -280,15 +470,7 @@ export function ContractDocumentView({
                   E : contact.rinzgroup@gmail.com &nbsp; W : rinzgroup.web.id
                 </div>
               </div>
-              <div
-                style={{
-                  fontWeight: 900,
-                  fontSize: '20px',
-                  letterSpacing: '-0.04em',
-                  flexShrink: 0,
-                  lineHeight: 1,
-                }}
-              >
+              <div style={{ fontWeight: 900, fontSize: '20px', letterSpacing: '-0.04em', flexShrink: 0, lineHeight: 1 }}>
                 RG3C+<sup style={{ fontSize: '9px' }}>TM</sup>
               </div>
             </div>
@@ -302,7 +484,7 @@ export function ContractDocumentView({
                 gap: '8px',
                 fontWeight: 700,
                 fontSize: '13.5px',
-                marginBottom: '22px',
+                marginBottom: '20px',
               }}
             >
               <span>NOMOR: {contract.contract_number}</span>
@@ -310,109 +492,154 @@ export function ContractDocumentView({
             </div>
 
             {/* SIFAT & HAL */}
-            <div style={{ marginBottom: '22px', fontSize: '13.5px' }}>
-              <p style={{ fontWeight: 700, margin: '0 0 8px 0' }}>
-                SIFAT: SANGAT PENTING / DOKUMEN PERJANJIAN MENGIKAT
+            <div style={{ marginBottom: '20px', fontSize: '13.5px' }}>
+              <p style={{ fontWeight: 700, margin: '0 0 6px 0' }}>
+                SIFAT: PERJANJIAN KEMITRAAN DUA ARAH &amp; TRANSPARAN
               </p>
               <p style={{ fontWeight: 700, margin: 0 }}>
                 HAL: {contract.title.toUpperCase()}
               </p>
             </div>
 
-            {/* KEPADA YTH */}
-            <div style={{ marginBottom: '20px', fontSize: '13.5px' }}>
-              <p style={{ fontWeight: 700, margin: '0 0 4px 0' }}>Kepada Yth.</p>
-              <p style={{ fontWeight: 700, margin: '0 0 4px 18px' }}>1. Pimpinan &amp; Perwakilan Resmi {clientName}</p>
-              <p style={{ fontWeight: 700, margin: '0 0 4px 18px' }}>2. Seluruh Jajaran Direksi &amp; Komponen Internal Rinz Group</p>
-              <p style={{ fontWeight: 700, margin: '6px 0 0 0' }}>di Tempat</p>
-            </div>
+            <p style={{ marginBottom: '14px' }}>Salam Sinergi, Salam Perubahan,</p>
 
-            <p style={{ marginBottom: '16px' }}>Salam Sinergi, Salam Perubahan,</p>
-
-            <p style={{ textAlign: 'justify', textIndent: '32px', marginBottom: '26px' }}>
-              Dokumen Perjanjian Kerja Sama ini disusun secara resmi sebagai dasar hukum, acuan operasional, dan
-              komitmen layanan profesional antara <strong>Rinz Group Inovasi</strong> (selanjutnya disebut{' '}
-              <strong>PIHAK PERTAMA</strong>) dengan <strong>{clientName}</strong> (selanjutnya disebut{' '}
-              <strong>PIHAK KEDUA</strong>). Seluruh ketentuan di bawah ini mengikat kedua belah pihak secara penuh
-              selama masa berlaku kontrak.
-            </p>
-
-            {/* SECTION 1 */}
-            <div style={{ textAlign: 'center', margin: '28px 0 12px 0' }}>
-              <div style={{ fontSize: '28px', fontWeight: 800, lineHeight: 1.1 }}>1</div>
-              <div style={{ fontSize: '14px', fontWeight: 800, marginTop: '8px', letterSpacing: '0.02em' }}>
-                RUANG LINGKUP &amp; MASA BERLAKU KONTRAK
+            {/* BAB 1 */}
+            <div style={{ textAlign: 'center', margin: '24px 0 10px 0' }}>
+              <div style={{ fontSize: '26px', fontWeight: 800, lineHeight: 1.1 }}>1</div>
+              <div style={{ fontSize: '13.5px', fontWeight: 800, marginTop: '6px', letterSpacing: '0.02em' }}>
+                PARA PIHAK &amp; PRINSIP KEMITRAAN DUA ARAH
               </div>
             </div>
             <p style={{ textAlign: 'justify', marginBottom: '12px' }}>
-              PIHAK PERTAMA menyediakan layanan teknologi, pemeliharaan sistem, dukungan teknis, serta pengelolaan
-              layanan digital bagi PIHAK KEDUA dengan rincian periode berlaku mulai tanggal{' '}
-              <strong>{fmtLongDate(contract.start_date)}</strong> sampai dengan{' '}
-              <strong>{fmtLongDate(contract.end_date)}</strong>. Setiap permintaan layanan dan keluhan teknis wajib
-              diajukan melalui Client Portal resmi Rinz Group agar tercatat dalam antrean SLA.
+              Perjanjian ini disepakati secara setara, terbuka, dan saling menguntungkan antara{' '}
+              <strong>Rinz Group Inovasi</strong> (selanjutnya disebut <strong>PIHAK PERTAMA</strong>) dengan{' '}
+              <strong>{clientName}</strong> (selanjutnya disebut <strong>PIHAK KEDUA</strong>). Kerja sama ini berlaku
+              efektif sejak tanggal <strong>{fmtLongDate(contract.start_date)}</strong> sampai dengan{' '}
+              <strong>{fmtLongDate(contract.end_date)}</strong> dan dapat ditinjau bersama secara berkala demi
+              pertumbuhan bisnis kedua belah pihak.
             </p>
 
-            {/* SECTION 2 */}
-            <div style={{ textAlign: 'center', margin: '28px 0 12px 0' }}>
-              <div style={{ fontSize: '28px', fontWeight: 800, lineHeight: 1.1 }}>2</div>
-              <div style={{ fontSize: '14px', fontWeight: 800, marginTop: '8px', letterSpacing: '0.02em' }}>
-                KUOTA LAYANAN, ATURAN SLA &amp; SKEMA KOMERSIAL
+            {/* BAB 2 */}
+            <div style={{ textAlign: 'center', margin: '26px 0 10px 0' }}>
+              <div style={{ fontSize: '26px', fontWeight: 800, lineHeight: 1.1 }}>2</div>
+              <div style={{ fontSize: '13.5px', fontWeight: 800, marginTop: '6px', letterSpacing: '0.02em' }}>
+                RUANG LINGKUP PEKERJAAN (SCOPE) &amp; BATASAN OUT-OF-SCOPE
               </div>
             </div>
-            <ul style={{ paddingLeft: '22px', margin: '0 0 14px 0', listStyleType: 'disc' }}>
-              <li style={{ marginBottom: '8px', textAlign: 'justify' }}>
+            <p style={{ fontWeight: 700, margin: '0 0 6px 0' }}>A. Ruang Lingkup &amp; Deliverables Utama (In-Scope)</p>
+            <div style={{ whiteSpace: 'pre-wrap', textAlign: 'justify', marginBottom: '12px', paddingLeft: '10px' }}>
+              {terms.scope_items}
+            </div>
+            <p style={{ fontWeight: 700, margin: '0 0 6px 0' }}>B. Kuota Layanan &amp; Standar SLA</p>
+            <ul style={{ paddingLeft: '22px', margin: '0 0 12px 0', listStyleType: 'disc' }}>
+              <li style={{ marginBottom: '6px', textAlign: 'justify' }}>
                 <strong>Kebijakan SLA:</strong> {contract.sla_policies?.name || 'SLA Standar Rinz Group'}
                 {contract.sla_policies
                   ? ` (Target respon pertama ${contract.sla_policies.first_response_minutes} menit, target penyelesaian ${contract.sla_policies.resolution_minutes} menit).`
                   : '.'}
               </li>
-              <li style={{ marginBottom: '8px', textAlign: 'justify' }}>
-                <strong>Kuota Layanan Bulanan:</strong> Maksimal <strong>{contract.monthly_ticket_quota} tiket</strong>{' '}
-                dan <strong>{Number(contract.monthly_hour_quota)} jam kerja teknis</strong> per bulan.
+              <li style={{ marginBottom: '6px', textAlign: 'justify' }}>
+                <strong>Kuota Bulanan:</strong> Hingga <strong>{contract.monthly_ticket_quota} tiket layanan</strong>{' '}
+                dan <strong>{Number(contract.monthly_hour_quota)} jam kerja teknis</strong> per bulan melalui Client
+                Portal.
               </li>
-              <li style={{ marginBottom: '8px', textAlign: 'justify' }}>
-                <strong>Skema Retainer &amp; Bagi Hasil:</strong>{' '}
+            </ul>
+            <p style={{ fontWeight: 700, margin: '0 0 6px 0' }}>C. Batasan Di Luar Scope (Out-of-Scope)</p>
+            <p style={{ textAlign: 'justify', marginBottom: '12px' }}>{terms.out_of_scope_policy}</p>
+
+            {/* BAB 3 */}
+            <div style={{ textAlign: 'center', margin: '26px 0 10px 0' }}>
+              <div style={{ fontSize: '26px', fontWeight: 800, lineHeight: 1.1 }}>3</div>
+              <div style={{ fontSize: '13.5px', fontWeight: 800, marginTop: '6px', letterSpacing: '0.02em' }}>
+                PEMBAGIAN TANGGUNG JAWAB &amp; HAK DUA ARAH
+              </div>
+            </div>
+            <p style={{ fontWeight: 700, margin: '0 0 6px 0' }}>A. Tanggung Jawab &amp; Komitmen Rinz Group (Pihak Pertama)</p>
+            <div style={{ whiteSpace: 'pre-wrap', textAlign: 'justify', marginBottom: '12px', paddingLeft: '10px' }}>
+              {terms.rinz_responsibilities}
+            </div>
+            <p style={{ fontWeight: 700, margin: '0 0 6px 0' }}>B. Tanggung Jawab &amp; Hak {clientName} (Pihak Kedua)</p>
+            <div style={{ whiteSpace: 'pre-wrap', textAlign: 'justify', marginBottom: '12px', paddingLeft: '10px' }}>
+              {terms.client_responsibilities}
+            </div>
+
+            {/* BAB 4 */}
+            <div style={{ textAlign: 'center', margin: '26px 0 10px 0' }}>
+              <div style={{ fontSize: '26px', fontWeight: 800, lineHeight: 1.1 }}>4</div>
+              <div style={{ fontSize: '13.5px', fontWeight: 800, marginTop: '6px', letterSpacing: '0.02em' }}>
+                SKEMA FINANSIAL, PEMBAYARAN &amp; TRANSPARANSI KEUANGAN
+              </div>
+            </div>
+            <ul style={{ paddingLeft: '22px', margin: '0 0 12px 0', listStyleType: 'disc' }}>
+              <li style={{ marginBottom: '6px', textAlign: 'justify' }}>
+                <strong>Skema Komersial Utama:</strong>{' '}
                 {linkedAsset ? (
                   Number(contract.monthly_retainer_idr) > 0 ? (
                     <>
-                      Retainer tetap sebesar <strong>{formatIDR(contract.monthly_retainer_idr)}/bulan</strong> ditambah
-                      porsi bagi hasil Rinz Group sebesar{' '}
+                      Hybrid — Retainer tetap <strong>{formatIDR(contract.monthly_retainer_idr)}/bulan</strong>{' '}
+                      ditambah bagi hasil porsi Rinz Group sebesar{' '}
                       <strong>{Number(linkedAsset.ownership_pct)}%</strong> dari unit/aset{' '}
                       <strong>{linkedAsset.name}</strong>.
                     </>
                   ) : (
                     <>
-                      Skema kemitraan bagi hasil murni dengan porsi Rinz Group sebesar{' '}
+                      Kemitraan Bagi Hasil Murni — Porsi Rinz Group sebesar{' '}
                       <strong>{Number(linkedAsset.ownership_pct)}%</strong> dari pendapatan/aset{' '}
-                      <strong>{linkedAsset.name}</strong> (tanpa biaya retainer tetap bulanan).
+                      <strong>{linkedAsset.name}</strong> (tanpa retainer tetap bulanan).
                     </>
                   )
                 ) : (
                   <>
-                    Biaya retainer layanan sebesar <strong>{formatIDR(contract.monthly_retainer_idr)}/bulan</strong>.
+                    Retainer layanan sebesar <strong>{formatIDR(contract.monthly_retainer_idr)}/bulan</strong>.
                   </>
                 )}
               </li>
-              <li style={{ marginBottom: '8px', textAlign: 'justify' }}>
-                <strong>Tarif Kelebihan Jam (Overage) / Out-of-Scope:</strong> Pekerjaan di luar kuota atau di luar
-                cakupan retainer dikenakan tarif sebesar{' '}
-                <strong>{formatIDR(contract.overage_hourly_rate_idr)}/jam</strong> dan ditagihkan melalui sistem ERP
-                Billing Rinz Group.
+              <li style={{ marginBottom: '6px', textAlign: 'justify' }}>
+                <strong>Tarif Overage / Out-of-Scope:</strong>{' '}
+                {Number(contract.overage_hourly_rate_idr) > 0
+                  ? `${formatIDR(contract.overage_hourly_rate_idr)}/jam — hanya berlaku setelah estimasi disetujui PIHAK KEDUA.`
+                  : 'Disepakati secara terpisah melalui estimasi tertulis sebelum eksekusi.'}
+              </li>
+              <li style={{ marginBottom: '6px', textAlign: 'justify' }}>
+                <strong>Termin &amp; Mekanisme Pembayaran:</strong> {terms.payment_terms}
               </li>
             </ul>
 
-            {/* SECTION 3 */}
-            <div style={{ textAlign: 'center', margin: '28px 0 12px 0' }}>
-              <div style={{ fontSize: '28px', fontWeight: 800, lineHeight: 1.1 }}>3</div>
-              <div style={{ fontSize: '14px', fontWeight: 800, marginTop: '8px', letterSpacing: '0.02em' }}>
-                KERAHASIAAN, TRANSPARANSI &amp; KETENTUAN TAMBAHAN
+            {/* BAB 5 */}
+            <div style={{ textAlign: 'center', margin: '26px 0 10px 0' }}>
+              <div style={{ fontSize: '26px', fontWeight: 800, lineHeight: 1.1 }}>5</div>
+              <div style={{ fontSize: '13.5px', fontWeight: 800, marginTop: '6px', letterSpacing: '0.02em' }}>
+                KERAHASIAAN DUA ARAH (MUTUAL NDA) &amp; HAK KEKAYAAN INTELEKTUAL
               </div>
             </div>
-            <p style={{ textAlign: 'justify', marginBottom: '12px' }}>
-              Kedua belah pihak wajib menjaga kerahasiaan data bisnis, kredensial akses sistem, kode sumber, serta
-              laporan keuangan yang dipertukarkan selama kerja sama berlangsung. Pembayaran tagihan dilakukan ke
-              rekening resmi perusahaan yang tercantum pada invoice ERP Rinz Group.
+            <p style={{ textAlign: 'justify', marginBottom: '10px' }}>
+              <strong>A. Kerahasiaan Timbal Balik (Mutual NDA):</strong> Baik PIHAK PERTAMA maupun PIHAK KEDUA wajib
+              menjaga kerahasiaan seluruh informasi bisnis, data pelanggan, kredensial teknis, kode sumber, serta data
+              finansial yang dipertukarkan. Kewajiban kerahasiaan ini berlaku selama masa kontrak dan tetap mengikat
+              selama <strong>{terms.nda_duration_years} ({terms.nda_duration_years === 2 ? 'dua' : terms.nda_duration_years}) tahun</strong>{' '}
+              setelah kerja sama berakhir.
             </p>
+            <p style={{ textAlign: 'justify', marginBottom: '12px' }}>
+              <strong>B. Kepemilikan Hak Kekayaan Intelektual (HKI / IP):</strong>{' '}
+              {ipOwnershipCopy(terms.ip_ownership_mode, clientName, linkedAsset)}
+            </p>
+
+            {/* BAB 6 */}
+            <div style={{ textAlign: 'center', margin: '26px 0 10px 0' }}>
+              <div style={{ fontSize: '26px', fontWeight: 800, lineHeight: 1.1 }}>6</div>
+              <div style={{ fontSize: '13.5px', fontWeight: 800, marginTop: '6px', letterSpacing: '0.02em' }}>
+                REVISI, EVALUASI BERKALA &amp; PENGAKHIRAN YANG ADIL
+              </div>
+            </div>
+            <p style={{ textAlign: 'justify', marginBottom: '10px' }}>
+              Kedua belah pihak dapat meninjau ulang cakupan layanan maupun skema komersial kapan saja melalui diskusi
+              terbuka dan dituangkan sebagai Addendum tertulis yang disetujui bersama. Masing-masing pihak berhak
+              mengakhiri kerja sama dengan pemberitahuan tertulis sekurang-kurangnya{' '}
+              <strong>{terms.termination_notice_days} hari kalender</strong> sebelumnya, dengan tetap menyelesaikan
+              kewajiban pekerjaan dan pembayaran yang sudah berjalan secara adil. Segala perbedaan pendapat diselesaikan
+              terlebih dahulu melalui musyawarah mufakat.
+            </p>
+
             {contract.custom_clauses && contract.custom_clauses.trim().length > 0 && (
               <div
                 style={{
@@ -424,34 +651,23 @@ export function ContractDocumentView({
                   textAlign: 'justify',
                 }}
               >
-                <strong>Ketentuan Khusus:</strong>
+                <strong>Ketentuan Khusus / Hasil Kesepakatan Tambahan:</strong>
                 <br />
                 {contract.custom_clauses}
               </div>
             )}
 
-            {/* PENUTUP */}
-            <div style={{ textAlign: 'center', margin: '30px 0 12px 0', fontSize: '14px', fontWeight: 800 }}>
+            {/* PENUTUP & TANDA TANGAN DUA PIHAK */}
+            <div style={{ textAlign: 'center', margin: '28px 0 10px 0', fontSize: '13.5px', fontWeight: 800 }}>
               PENUTUP
             </div>
-            <p style={{ textAlign: 'justify', marginBottom: '34px' }}>
-              Demikian Perjanjian Kerja Sama ini dibuat dan disahkan secara elektronik melalui platform resmi Rinz Group
-              untuk dipatuhi oleh kedua belah pihak dengan penuh tanggung jawab dan itikad baik.
+            <p style={{ textAlign: 'justify', marginBottom: '30px' }}>
+              Demikian Perjanjian Kerja Sama ini disusun secara terbuka dan disahkan secara elektronik melalui platform
+              resmi Rinz Group untuk dijalankan oleh kedua belah pihak dengan penuh tanggung jawab dan itikad baik.
             </p>
 
-            {/* BLOK TANDA TANGAN DUA PIHAK */}
-            <div style={{ fontWeight: 700, fontSize: '13.5px', marginBottom: '14px' }}>
-              Bekasi, {docDateLabel}
-            </div>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
-                gap: '32px',
-                alignItems: 'end',
-              }}
-            >
-              {/* PIHAK PERTAMA */}
+            <div style={{ fontWeight: 700, fontSize: '13.5px', marginBottom: '14px' }}>Bekasi, {docDateLabel}</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '32px', alignItems: 'end' }}>
               <div>
                 <div style={{ fontWeight: 700, fontSize: '13.5px', marginBottom: '10px' }}>
                   Rinz Group Executive Management,
@@ -471,24 +687,14 @@ export function ContractDocumentView({
                 <div style={{ fontWeight: 800, fontSize: '13.5px', textTransform: 'uppercase' }}>
                   LAKSMANA IBRAHIM RINO
                 </div>
-                <div style={{ fontWeight: 700, fontSize: '12px', marginTop: '2px' }}>
-                  CHAIRMAN RINZ GROUP INOVASI
-                </div>
+                <div style={{ fontWeight: 700, fontSize: '12px', marginTop: '2px' }}>CHAIRMAN RINZ GROUP INOVASI</div>
               </div>
 
-              {/* PIHAK KEDUA (KLIEN — TTD OTOMATIS TERTEMPEL) */}
               <div>
                 <div style={{ fontWeight: 700, fontSize: '13.5px', marginBottom: '10px' }}>
                   Pihak Kedua ({clientName}),
                 </div>
-                <div
-                  style={{
-                    height: '86px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'flex-start',
-                  }}
-                >
+                <div style={{ height: '86px', display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }}>
                   {contract.client_signature_url ? (
                     <img
                       src={contract.client_signature_url}
@@ -504,7 +710,7 @@ export function ContractDocumentView({
                         color: '#6B7280',
                       }}
                     >
-                      Menunggu Tanda Tangan Klien
+                      Menunggu Kesepakatan &amp; TTD Klien
                     </span>
                   )}
                 </div>
@@ -523,19 +729,192 @@ export function ContractDocumentView({
             </div>
           </div>
 
-          {/* PANEL TANDA TANGAN DIGITAL KLIEN (Hanya muncul jika canSign && belum TTD) */}
+          {/* PANEL DISKUSI & USULAN REVISI DUA ARAH */}
+          <div
+            ref={discussionRef}
+            className="mx-auto max-w-[210mm] space-y-4 rounded-xl border border-[#0B0B0D]/15 bg-white p-6 shadow-xs"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[#0B0B0D]/10 pb-3">
+              <div className="flex items-center gap-2">
+                <ChatCircleText size={17} weight="bold" className="text-[#0B0B0D]" aria-hidden="true" />
+                <div>
+                  <h3 className="text-sm font-bold text-[#0B0B0D]">Diskusi &amp; Usulan Revisi Pasal</h3>
+                  <p className="text-[11px] text-[#4B4B52]">
+                    {isSigned
+                      ? 'Kontrak sudah ditandatangani & terkunci otomatis. Riwayat diskusi tersimpan sebagai arsip.'
+                      : 'Ajukan pertanyaan atau usulan perubahan pasal di sini. Saat usulan disetujui, isi kontrak di atas otomatis berubah.'}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {loadingComments ? (
+              <p className="text-xs text-[#4B4B52]">Memuat riwayat diskusi...</p>
+            ) : comments.length === 0 ? (
+              <p className="rounded-lg bg-[#F6F6F5] px-3.5 py-3 text-xs text-[#4B4B52]">
+                Belum ada catatan diskusi. Jika ada poin yang ingin disesuaikan sebelum tanda tangan, tulis di bawah.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {comments.map((c) => (
+                  <div key={c.id} className="rounded-xl border border-[#0B0B0D]/10 bg-[#F6F6F5]/70 p-3.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-[#0B0B0D]">{c.author_name}</span>
+                        <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[#4B4B52] border border-[#0B0B0D]/10">
+                          {c.author_role === 'client' ? 'Klien' : 'Rinz Group'}
+                        </span>
+                        <span className="text-[10px] font-semibold text-[#4B4B52]">· {c.section_ref}</span>
+                      </div>
+                      <span
+                        className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          c.status === 'approved'
+                            ? 'bg-[#0B0B0D] text-white'
+                            : c.status === 'rejected'
+                            ? 'bg-red-100 text-red-700'
+                            : 'bg-white text-[#4B4B52] border border-[#0B0B0D]/12'
+                        }`}
+                      >
+                        {c.status === 'approved'
+                          ? 'Disetujui & Diterapkan'
+                          : c.status === 'rejected'
+                          ? 'Ditolak'
+                          : 'Diskusi'}
+                      </span>
+                    </div>
+
+                    <p className="mt-2 whitespace-pre-wrap text-[#0B0B0D]">{c.message}</p>
+
+                    {c.proposed_field && c.proposed_value && (
+                      <div className="mt-2 rounded-lg border border-[#0B0B0D]/12 bg-white p-2.5 text-[11px]">
+                        <span className="font-bold text-[#0B0B0D]">Usulan Teks Baru:</span>
+                        <p className="mt-1 whitespace-pre-wrap text-[#27272A]">{c.proposed_value}</p>
+                      </div>
+                    )}
+
+                    {canManageRevision && !isSigned && c.status === 'open' && c.proposed_field && c.proposed_value && (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={resolvingId === c.id}
+                          onClick={() => void handleResolveRevision(c, 'approved')}
+                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#0B0B0D] px-3 text-[11px] font-bold text-white hover:bg-[#27272A] disabled:opacity-45"
+                        >
+                          <Check size={13} weight="bold" />
+                          {resolvingId === c.id ? 'Menerapkan...' : 'Setujui & Terapkan ke Dokumen'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={resolvingId === c.id}
+                          onClick={() => void handleResolveRevision(c, 'rejected')}
+                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-[11px] font-semibold text-[#4B4B52] hover:text-[#0B0B0D]"
+                        >
+                          <X size={13} weight="bold" /> Tolak
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {!isSigned && (
+              <form onSubmit={handlePostComment} className="space-y-3 border-t border-[#0B0B0D]/10 pt-4 text-xs">
+                <div>
+                  <label htmlFor="rev-field" className="mb-1 block font-semibold text-[#27272A]">
+                    Bagian / Pasal yang Didiskusikan
+                  </label>
+                  <select
+                    id="rev-field"
+                    value={sectionField}
+                    onChange={(e) => {
+                      const next = e.target.value
+                      setSectionField(next)
+                      if (next && next !== 'custom_clauses') {
+                        setProposedVal(String((terms as any)[next] ?? ''))
+                      } else if (next === 'custom_clauses') {
+                        setProposedVal(contract.custom_clauses || '')
+                      } else {
+                        setProposedVal('')
+                      }
+                    }}
+                    className="min-h-[40px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-xs text-[#0B0B0D]"
+                  >
+                    {REVISION_FIELD_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="rev-msg" className="mb-1 block font-semibold text-[#27272A]">
+                    Catatan Diskusi / Alasan Usulan
+                  </label>
+                  <textarea
+                    id="rev-msg"
+                    rows={2}
+                    required
+                    value={commentMsg}
+                    onChange={(e) => setCommentMsg(e.target.value)}
+                    placeholder="mis. Boleh kita ubah termin pembayaran jadi Net 14 hari?"
+                    className="w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] p-2.5 text-xs text-[#0B0B0D] focus:bg-white"
+                  />
+                </div>
+
+                {sectionField && (
+                  <div>
+                    <label htmlFor="rev-val" className="mb-1 block font-semibold text-[#27272A]">
+                      Teks / Nilai Usulan Revisi (otomatis menggantikan isi pasal jika disetujui)
+                    </label>
+                    {sectionField === 'ip_ownership_mode' ? (
+                      <select
+                        id="rev-val"
+                        value={proposedVal}
+                        onChange={(e) => setProposedVal(e.target.value)}
+                        className="min-h-[40px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-xs"
+                      >
+                        <option value="client_full">Milik Penuh Klien Setelah Lunas</option>
+                        <option value="joint_revenue_share">Kepemilikan Bersama (Joint IP / Bagi Hasil)</option>
+                        <option value="rinz_licensed">Lisensi Penggunaan (Platform Tetap Milik Rinz)</option>
+                      </select>
+                    ) : (
+                      <textarea
+                        id="rev-val"
+                        rows={3}
+                        value={proposedVal}
+                        onChange={(e) => setProposedVal(e.target.value)}
+                        className="w-full rounded-lg border border-[#0B0B0D]/18 bg-white p-2.5 text-xs text-[#0B0B0D]"
+                      />
+                    )}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isPostingComment}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-4 text-xs font-bold text-white hover:bg-[#27272A] disabled:opacity-45"
+                >
+                  <ChatCircleText size={14} weight="bold" />
+                  {isPostingComment ? 'Mengirim...' : 'Kirim Catatan / Usul Revisi'}
+                </button>
+              </form>
+            )}
+          </div>
+
+          {/* PANEL TANDA TANGAN DIGITAL KLIEN (Otomatis terkunci setelah TTD) */}
           {canSign && !isSigned && (
             <form
+              ref={signRef}
               onSubmit={handleSignSubmit}
               className="mx-auto max-w-[210mm] space-y-4 rounded-xl border border-[#0B0B0D]/15 bg-white p-6 shadow-xs"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#0B0B0D]/10 pb-3">
-                <div>
-                  <h3 className="text-sm font-bold text-[#0B0B0D]">Tanda Tangan Digital Kontrak</h3>
-                  <p className="text-xs text-[#4B4B52]">
-                    Isi nama asli Anda lalu gambar atau unggah tanda tangan. Tanda tangan otomatis ditempel ke dokumen di atas.
-                  </p>
-                </div>
+              <div className="border-b border-[#0B0B0D]/10 pb-3">
+                <h3 className="text-sm font-bold text-[#0B0B0D]">Setujui &amp; Tandatangani Kontrak Secara Digital</h3>
+                <p className="text-xs text-[#4B4B52]">
+                  Jika seluruh pasal sudah sesuai kesepakatan bersama, isi nama lengkap asli dan bubuhkan tanda tangan. Setelah disahkan, isi kontrak akan terkunci otomatis.
+                </p>
               </div>
 
               <div>
@@ -620,7 +999,7 @@ export function ContractDocumentView({
                 className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B0B0D] px-5 text-xs font-bold text-white hover:bg-[#27272A] disabled:opacity-45"
               >
                 <CheckCircle size={16} weight="bold" aria-hidden="true" />
-                <span>{isSubmitting ? 'Menyimpan Tanda Tangan...' : 'Sah & Tempel Tanda Tangan ke Dokumen'}</span>
+                <span>{isSubmitting ? 'Menyimpan & Mengunci Kontrak...' : 'Sah & Tempel Tanda Tangan ke Dokumen'}</span>
               </button>
             </form>
           )}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
-import { FileText, PenNib, SignOut } from '@phosphor-icons/react'
+import { ChatCircleText, FileText, PenNib, SignOut } from '@phosphor-icons/react'
 import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
 import { ContractDocumentView } from '../../components/ContractDocumentView'
@@ -23,6 +23,7 @@ export function ClientPortalPage() {
   const [invoices, setInvoices] = useState<Invoice[]>([])
   const [catalog, setCatalog] = useState<ServiceCatalogItem[]>([])
   const [viewingContract, setViewingContract] = useState<Contract | null>(null)
+  const [docInitialFocus, setDocInitialFocus] = useState<'document' | 'discussion' | 'sign'>('document')
   const [isLoading, setIsLoading] = useState(true)
 
   const [serviceId, setServiceId] = useState('')
@@ -152,23 +153,41 @@ export function ClientPortalPage() {
                   </p>
                   <p className="text-[11px] text-white/70">Kuota jam</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setViewingContract(activeContract)}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-white px-4 text-xs font-bold text-[#0B0B0D] hover:bg-white/90"
-                >
-                  {activeContract.client_signed_at ? (
-                    <>
-                      <FileText size={15} weight="bold" aria-hidden="true" />
-                      Lihat Kontrak (Sudah TTD)
-                    </>
-                  ) : (
-                    <>
-                      <PenNib size={15} weight="bold" aria-hidden="true" />
-                      Baca &amp; Tandatangani Kontrak
-                    </>
+                <div className="flex flex-wrap items-center gap-2">
+                  {!activeContract.client_signed_at && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDocInitialFocus('discussion')
+                        setViewingContract(activeContract)
+                      }}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3.5 text-xs font-bold text-white hover:bg-white/20"
+                    >
+                      <ChatCircleText size={15} weight="bold" aria-hidden="true" />
+                      Ajukan Diskusi / Usul Revisi
+                    </button>
                   )}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDocInitialFocus(activeContract.client_signed_at ? 'document' : 'sign')
+                      setViewingContract(activeContract)
+                    }}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-white px-4 text-xs font-bold text-[#0B0B0D] hover:bg-white/90"
+                  >
+                    {activeContract.client_signed_at ? (
+                      <>
+                        <FileText size={15} weight="bold" aria-hidden="true" />
+                        Lihat Kontrak (Terkunci · Sah)
+                      </>
+                    ) : (
+                      <>
+                        <PenNib size={15} weight="bold" aria-hidden="true" />
+                        Setujui &amp; Tandatangani
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
           ) : (
@@ -282,7 +301,12 @@ export function ClientPortalPage() {
           contract={viewingContract}
           clientName={viewingContract.accounts?.name || profile.name}
           canSign={true}
+          initialFocus={docInitialFocus}
           onSigned={(updated) => {
+            setViewingContract(updated)
+            setContracts((prev) => prev.map((c) => (c.id === updated.id ? updated : c)))
+          }}
+          onContractUpdated={(updated) => {
             setViewingContract(updated)
             setContracts((prev) => prev.map((c) => (c.id === updated.id ? updated : c)))
           }}

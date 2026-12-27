@@ -3,6 +3,8 @@ import type {
   Account,
   CompanyBankAccount,
   Contract,
+  ContractComment,
+  ContractTerms,
   ExpenseCategory,
   ExternalBusinessAsset,
   Invoice,
@@ -133,6 +135,7 @@ export async function createContract(payload: {
   monthly_retainer_idr: number
   overage_hourly_rate_idr: number
   custom_clauses?: string
+  contract_terms?: ContractTerms
   created_by?: string | null
 }): Promise<Contract> {
   const { data, error } = await supabase
@@ -140,6 +143,89 @@ export async function createContract(payload: {
     .insert([payload])
     .select('*, accounts(name, code), sla_policies(name, first_response_minutes, resolution_minutes)')
     .single()
+  if (error) throw error
+  return data as unknown as Contract
+}
+
+export async function updateContract(
+  contractId: string,
+  payload: Partial<{
+    account_id: string
+    contract_number: string
+    title: string
+    sla_policy_id: string | null
+    status: Contract['status']
+    start_date: string
+    end_date: string
+    monthly_ticket_quota: number
+    monthly_hour_quota: number
+    monthly_retainer_idr: number
+    overage_hourly_rate_idr: number
+    custom_clauses: string
+    contract_terms: ContractTerms
+  }>
+): Promise<Contract> {
+  const { data, error } = await supabase
+    .from('contracts')
+    .update({ ...payload, updated_at: new Date().toISOString() })
+    .eq('id', contractId)
+    .select('*, accounts(name, code), sla_policies(name, first_response_minutes, resolution_minutes)')
+    .single()
+  if (error) throw error
+  return data as unknown as Contract
+}
+
+export async function fetchContractComments(contractId: string): Promise<ContractComment[]> {
+  const { data, error } = await supabase
+    .from('contract_comments')
+    .select('*')
+    .eq('contract_id', contractId)
+    .order('created_at', { ascending: true })
+  if (error) {
+    if (error.message.includes('does not exist') || error.code === '42P01') return []
+    throw error
+  }
+  return (data || []) as ContractComment[]
+}
+
+export async function postContractComment(params: {
+  contractId: string
+  authorId: string | null
+  authorName: string
+  authorRole: string
+  sectionRef: string
+  message: string
+  proposedField?: string
+  proposedValue?: string
+}): Promise<ContractComment> {
+  const { data, error } = await supabase
+    .from('contract_comments')
+    .insert([
+      {
+        contract_id: params.contractId,
+        author_id: params.authorId,
+        author_name: params.authorName,
+        author_role: params.authorRole,
+        section_ref: params.sectionRef,
+        message: params.message,
+        proposed_field: params.proposedField || '',
+        proposed_value: params.proposedValue || '',
+      },
+    ])
+    .select('*')
+    .single()
+  if (error) throw error
+  return data as ContractComment
+}
+
+export async function resolveContractRevision(
+  commentId: string,
+  decision: 'approved' | 'rejected'
+): Promise<Contract> {
+  const { data, error } = await supabase.rpc('resolve_contract_revision', {
+    p_comment_id: commentId,
+    p_decision: decision,
+  })
   if (error) throw error
   return data as unknown as Contract
 }

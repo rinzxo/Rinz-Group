@@ -55,6 +55,34 @@ export type SlaPolicy = {
   business_hours_only: boolean
 }
 
+export type IpOwnershipMode = 'client_full' | 'joint_revenue_share' | 'rinz_licensed'
+
+export type ContractTerms = {
+  scope_items?: string
+  out_of_scope_policy?: string
+  rinz_responsibilities?: string
+  client_responsibilities?: string
+  payment_terms?: string
+  ip_ownership_mode?: IpOwnershipMode
+  nda_duration_years?: number
+  termination_notice_days?: number
+}
+
+export type ContractComment = {
+  id: string
+  contract_id: string
+  author_id?: string | null
+  author_name: string
+  author_role: string
+  section_ref: string
+  message: string
+  proposed_field?: string
+  proposed_value?: string
+  status: 'open' | 'approved' | 'rejected'
+  resolved_at?: string | null
+  created_at: string
+}
+
 export type Contract = {
   id: string
   account_id: string
@@ -74,6 +102,7 @@ export type Contract = {
   client_signature_url?: string
   client_signed_at?: string | null
   custom_clauses?: string
+  contract_terms?: ContractTerms | null
   accounts?: { name: string; code: string } | null
   sla_policies?: { name: string; first_response_minutes: number; resolution_minutes: number } | null
 }
