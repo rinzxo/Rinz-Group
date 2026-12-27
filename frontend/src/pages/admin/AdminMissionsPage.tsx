@@ -47,7 +47,7 @@ export function AdminMissionsPage() {
   const fetchTargetData = async () => {
     const [posRes, empRes] = await Promise.all([
       supabase.from('job_positions').select('*').order('category').order('title'),
-      supabase.from('employee_profiles').select('id, name').eq('is_approved', true).order('name'),
+      supabase.from('employee_profiles').select('id, name').eq('is_approved', true).neq('app_role', 'client').order('name'),
     ])
     if (posRes.data) setPositions(posRes.data)
     if (empRes.data) setEmployees(empRes.data)
@@ -159,6 +159,7 @@ export function AdminMissionsPage() {
           .from('employee_profiles')
           .select('id, job_positions(id)')
           .eq('is_approved', true)
+          .neq('app_role', 'client')
         if (emps) {
           targetUserIds = emps
             .filter((emp) => {

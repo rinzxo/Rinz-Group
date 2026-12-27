@@ -82,6 +82,7 @@ export function AdminDashboardPage() {
       supabase
         .from('employee_profiles')
         .select('*, payment_channels(name)')
+        .neq('app_role', 'client')
         .order('created_at', { ascending: false }),
       supabase.from('job_positions').select('*').order('category').order('title'),
       supabase.from('equity_holdings').select('id, employee_id, holder_name, share_pct'),

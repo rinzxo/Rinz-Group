@@ -14,6 +14,8 @@ export async function sendPushNotification(
 
     if (Array.isArray(userIds) && userIds.length > 0) {
       query = query.in('id', userIds)
+    } else if (userIds === 'all') {
+      query = query.neq('app_role', 'client')
     }
 
     const { data, error } = await query

@@ -24,6 +24,7 @@ export function AdminBonusPage() {
       .from('employee_profiles')
       .select('id, name, email, total_rvc, job_positions(title)')
       .eq('is_approved', true)
+      .neq('app_role', 'client')
       .order('name')
     if (data) setEmployees(data)
     setIsLoading(false)

@@ -256,6 +256,7 @@ export function ChatPage() {
           .from('employee_profiles')
           .select('id, name, avatar_url, is_approved, job_positions(title)')
           .neq('id', profile.id)
+          .neq('app_role', 'client')
           .order('name'),
         supabase.from('divisions').select('*').order('order_idx', { ascending: true }),
         supabase.from('chat_channels').select('*').order('order_idx', { ascending: true }),

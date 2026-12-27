@@ -142,7 +142,8 @@ export function BoardRoomPage() {
         supabase
           .from('employee_profiles')
           .select('id, name, avatar_url, app_role, job_positions(title, category)')
-          .eq('is_approved', true),
+          .eq('is_approved', true)
+          .neq('app_role', 'client'),
         supabase.from('equity_holdings').select('employee_id, holder_name, share_pct'),
         supabase
           .from('board_proposals')
