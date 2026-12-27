@@ -24,6 +24,7 @@ import {
   requestContractDeletion,
   resolveContractRevision,
   signClientContract,
+  signRinzContract,
   updateContract,
 } from '../services/psa'
 import { useMember } from '../context/MemberContext'
@@ -385,6 +386,28 @@ export function ContractDocumentView({
   const [uploadedSig, setUploadedSig] = useState<string>('')
   const [isDrawing, setIsDrawing] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+
+  // Rinz Group (First Party / Director) signature state
+  const rinzCanvasRef = useRef<HTMLCanvasElement>(null)
+  const [rinzSignMode, setRinzSignMode] = useState<'draw' | 'upload'>('upload')
+  const [rinzSignerName, setRinzSignerName] = useState(contract.rinz_signer_name || 'LAKSMANA IBRAHIM RINO')
+  const [rinzHasDrawn, setRinzHasDrawn] = useState(false)
+  const [rinzIsDrawing, setRinzIsDrawing] = useState(false)
+  const [rinzUploadedSig, setRinzUploadedSig] = useState<string>(() => {
+    try {
+      return localStorage.getItem('rinz_saved_director_sig') || ''
+    } catch {
+      return ''
+    }
+  })
+  const [saveRinzSigLocally, setSaveRinzSigLocally] = useState(true)
+  const [isRinzSigning, setIsRinzSigning] = useState(false)
+  const [showRinzSignForm, setShowRinzSignForm] = useState(!contract.rinz_signature_url)
+
+  const canSignRinz =
+    Boolean(profile) &&
+    profile?.appRole !== 'client' &&
+    ((profile?.sharePct ?? 0) > 51 || profile?.appRole === 'holding_admin')
 
   // Collaborative discussion & live revision state
   const [comments, setComments] = useState<ContractComment[]>([])
@@ -812,6 +835,124 @@ export function ContractDocumentView({
       await showAlert('Gagal menyimpan tanda tangan: ' + (err.message || 'Unknown error'), 'Error')
     } finally {
       setIsSubmitting(false)
+    }
+  }
+
+  const startRinzDraw = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = rinzCanvasRef.current
+    if (!canvas) return
+    canvas.setPointerCapture(e.pointerId)
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    const rect = canvas.getBoundingClientRect()
+    const x = ((e.clientX - rect.left) * canvas.width) / rect.width
+    const y = ((e.clientY - rect.top) * canvas.height) / rect.height
+    ctx.strokeStyle = '#0B0B0D'
+    ctx.lineWidth = 2.6
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.beginPath()
+    ctx.moveTo(x, y)
+    setRinzIsDrawing(true)
+    setRinzHasDrawn(true)
+  }
+
+  const moveRinzDraw = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!rinzIsDrawing || !rinzCanvasRef.current) return
+    const canvas = rinzCanvasRef.current
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    const rect = canvas.getBoundingClientRect()
+    const x = ((e.clientX - rect.left) * canvas.width) / rect.width
+    const y = ((e.clientY - rect.top) * canvas.height) / rect.height
+    ctx.lineTo(x, y)
+    ctx.stroke()
+  }
+
+  const clearRinzCanvas = () => {
+    const canvas = rinzCanvasRef.current
+    if (!canvas) return
+    canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height)
+    setRinzHasDrawn(false)
+  }
+
+  const handleUploadRinzSig = (file: File | null) => {
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      void showAlert('Unggah file gambar tanda tangan (PNG / JPG / WebP).', 'Format Tidak Didukung')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      const img = new Image()
+      img.onload = () => {
+        const maxW = 520
+        const scale = img.width > maxW ? maxW / img.width : 1
+        const c = document.createElement('canvas')
+        c.width = Math.round(img.width * scale)
+        c.height = Math.round(img.height * scale)
+        const ctx = c.getContext('2d')
+        if (!ctx) return
+        ctx.drawImage(img, 0, 0, c.width, c.height)
+        setRinzUploadedSig(c.toDataURL('image/png'))
+      }
+      img.src = String(reader.result || '')
+    }
+    reader.readAsDataURL(file)
+  }
+
+  const handleRinzSignSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const cleanName = rinzSignerName.trim()
+    if (cleanName.length < 3) {
+      await showAlert('Nama lengkap penandatangan Rinz Group wajib diisi.', 'Nama Wajib Diisi')
+      return
+    }
+    let sigData = ''
+    if (rinzSignMode === 'draw') {
+      if (!rinzHasDrawn || !rinzCanvasRef.current) {
+        await showAlert('Silakan gambar tanda tangan Anda pada kotak kanvas terlebih dahulu.', 'Tanda Tangan Kosong')
+        return
+      }
+      sigData = rinzCanvasRef.current.toDataURL('image/png')
+    } else {
+      if (!rinzUploadedSig) {
+        await showAlert('Silakan unggah gambar tanda tangan Anda terlebih dahulu.', 'Tanda Tangan Kosong')
+        return
+      }
+      sigData = rinzUploadedSig
+    }
+
+    setIsRinzSigning(true)
+    try {
+      const updated = await signRinzContract({
+        contractId: contract.id,
+        signerName: cleanName,
+        signatureData: sigData,
+      })
+      if (saveRinzSigLocally) {
+        try {
+          localStorage.setItem('rinz_saved_director_sig', sigData)
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+      const merged: Contract = {
+        ...contract,
+        ...updated,
+        rinz_signer_name: updated.rinz_signer_name || cleanName,
+        rinz_signature_url: updated.rinz_signature_url || sigData,
+        rinz_signed_at: updated.rinz_signed_at || new Date().toISOString(),
+        accounts: contract.accounts,
+        sla_policies: contract.sla_policies,
+      }
+      onContractUpdated?.(merged)
+      setShowRinzSignForm(false)
+      await showAlert('Tanda tangan Pihak Pertama (Rinz Group) berhasil ditempel ke dokumen kontrak.', 'Tersimpan')
+    } catch (err: any) {
+      await showAlert('Gagal menyimpan tanda tangan Rinz Group: ' + (err.message || 'Unknown error'), 'Error')
+    } finally {
+      setIsRinzSigning(false)
     }
   }
 
@@ -1409,17 +1550,31 @@ export function ContractDocumentView({
                     height: '86px',
                     display: 'flex',
                     alignItems: 'center',
+                    justifyContent: 'flex-start',
                     fontStyle: 'italic',
                     fontSize: '11px',
                     color: '#4B4B52',
                   }}
                 >
-                  Disahkan secara elektronik oleh Rinz Group Inovasi
+                  {contract.rinz_signature_url ? (
+                    <img
+                      src={contract.rinz_signature_url}
+                      alt={`Tanda tangan ${contract.rinz_signer_name || 'Rinz Group'}`}
+                      style={{ maxHeight: '82px', maxWidth: '220px', objectFit: 'contain' }}
+                    />
+                  ) : (
+                    'Disahkan secara elektronik oleh Rinz Group Inovasi'
+                  )}
                 </div>
                 <div style={{ fontWeight: 800, fontSize: '13.5px', textTransform: 'uppercase' }}>
-                  LAKSMANA IBRAHIM RINO
+                  {contract.rinz_signer_name || 'LAKSMANA IBRAHIM RINO'}
                 </div>
                 <div style={{ fontWeight: 700, fontSize: '12px', marginTop: '2px' }}>CHAIRMAN RINZ GROUP INOVASI</div>
+                {contract.rinz_signed_at && (
+                  <div style={{ fontSize: '10px', color: '#4B4B52', marginTop: '3px' }}>
+                    TTD Elektronik: {new Date(contract.rinz_signed_at).toLocaleString('id-ID')}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1460,6 +1615,129 @@ export function ContractDocumentView({
               </div>
             </div>
           </div>
+
+          {/* PANEL TANDA TANGAN PIHAK PERTAMA (RINZ GROUP — KHUSUS DIREKTUR / HOLDING ADMIN) */}
+          {canSignRinz && (
+            <section className="mx-auto max-w-[210mm] rounded-xl border border-[#0B0B0D]/15 bg-white p-5 shadow-xs sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-[#0B0B0D]">Tanda Tangan Pihak Pertama (Rinz Group)</h3>
+                  <p className="text-[11px] text-[#4B4B52]">
+                    {contract.rinz_signature_url
+                      ? `Sudah ditempel atas nama ${contract.rinz_signer_name || 'LAKSMANA IBRAHIM RINO'}.`
+                      : 'Upload gambar tanda tangan atau gambar langsung di kanvas agar tertempel resmi di kolom Pihak Pertama.'}
+                  </p>
+                </div>
+                {contract.rinz_signature_url && (
+                  <button
+                    type="button"
+                    onClick={() => setShowRinzSignForm((v) => !v)}
+                    className="min-h-[36px] rounded-lg border border-[#0B0B0D]/20 bg-white px-3 text-xs font-semibold text-[#0B0B0D] hover:bg-[#F6F6F5]"
+                  >
+                    {showRinzSignForm ? 'Sembunyikan' : 'Ganti Tanda Tangan'}
+                  </button>
+                )}
+              </div>
+
+              {showRinzSignForm && (
+                <form onSubmit={handleRinzSignSubmit} className="mt-4 space-y-4 border-t border-[#0B0B0D]/10 pt-4">
+                  <div>
+                    <label htmlFor="rinz-signer-name" className="mb-1.5 block text-xs font-bold text-[#0B0B0D]">
+                      Nama Lengkap Penandatangan Rinz Group
+                    </label>
+                    <input
+                      id="rinz-signer-name"
+                      required
+                      value={rinzSignerName}
+                      onChange={(e) => setRinzSignerName(e.target.value)}
+                      className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-[#F6F6F5] px-3.5 text-sm font-semibold text-[#0B0B0D] focus:border-[#0B0B0D] focus:bg-white"
+                    />
+                  </div>
+
+                  <div className="inline-flex rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] p-1">
+                    <button
+                      type="button"
+                      onClick={() => setRinzSignMode('upload')}
+                      className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-3 text-xs font-semibold ${
+                        rinzSignMode === 'upload' ? 'bg-[#0B0B0D] text-white' : 'text-[#4B4B52]'
+                      }`}
+                    >
+                      <UploadSimple size={14} weight="bold" aria-hidden="true" /> Upload Gambar TTD
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRinzSignMode('draw')}
+                      className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-3 text-xs font-semibold ${
+                        rinzSignMode === 'draw' ? 'bg-[#0B0B0D] text-white' : 'text-[#4B4B52]'
+                      }`}
+                    >
+                      <PenNib size={14} weight="bold" aria-hidden="true" /> Gambar di Kanvas
+                    </button>
+                  </div>
+
+                  {rinzSignMode === 'draw' ? (
+                    <div className="space-y-2">
+                      <div className="relative overflow-hidden rounded-xl border border-dashed border-[#0B0B0D]/25 bg-[#F6F6F5]">
+                        <canvas
+                          ref={rinzCanvasRef}
+                          width={640}
+                          height={190}
+                          onPointerDown={startRinzDraw}
+                          onPointerMove={moveRinzDraw}
+                          onPointerUp={() => setRinzIsDrawing(false)}
+                          onPointerCancel={() => setRinzIsDrawing(false)}
+                          className="h-[160px] w-full cursor-crosshair touch-none bg-white"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-[#4B4B52]">
+                        <span>Goreskan tanda tangan Anda di kotak putih di atas.</span>
+                        <button
+                          type="button"
+                          onClick={clearRinzCanvas}
+                          className="inline-flex items-center gap-1 rounded-md border border-[#0B0B0D]/15 bg-white px-2.5 py-1 font-semibold text-[#0B0B0D] hover:bg-[#F6F6F5]"
+                        >
+                          <Eraser size={13} aria-hidden="true" /> Hapus
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={(e) => handleUploadRinzSig(e.target.files?.[0] || null)}
+                        className="block w-full rounded-lg border border-dashed border-[#0B0B0D]/25 bg-[#F6F6F5] p-3 text-xs text-[#0B0B0D] file:mr-3 file:rounded-md file:border-0 file:bg-[#0B0B0D] file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white"
+                      />
+                      {rinzUploadedSig && (
+                        <div className="flex items-center justify-center rounded-xl border border-[#0B0B0D]/12 bg-white p-4">
+                          <img src={rinzUploadedSig} alt="Pratinjau tanda tangan Rinz Group" className="max-h-24 object-contain" />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#27272A]">
+                    <input
+                      type="checkbox"
+                      checked={saveRinzSigLocally}
+                      onChange={(e) => setSaveRinzSigLocally(e.target.checked)}
+                      className="h-4 w-4 accent-[#0B0B0D]"
+                    />
+                    Simpan tanda tangan ini di perangkat untuk kontrak berikutnya (1 klik tempel)
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={isRinzSigning}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#0B0B0D] px-5 text-xs font-bold text-white hover:bg-[#27272A] disabled:opacity-45"
+                  >
+                    <CheckCircle size={16} weight="bold" aria-hidden="true" />
+                    <span>{isRinzSigning ? 'Menempel Tanda Tangan...' : 'Tempel Tanda Tangan Rinz Group ke Dokumen'}</span>
+                  </button>
+                </form>
+              )}
+            </section>
+          )}
 
           {/* PANEL DISKUSI & USULAN REVISI DUA ARAH */}
           <div

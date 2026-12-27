@@ -244,6 +244,20 @@ export async function signClientContract(params: {
   return data as unknown as Contract
 }
 
+export async function signRinzContract(params: {
+  contractId: string
+  signerName: string
+  signatureData: string
+}): Promise<Contract> {
+  const { data, error } = await supabase.rpc('sign_rinz_contract', {
+    p_contract_id: params.contractId,
+    p_signer_name: params.signerName,
+    p_signature_data: params.signatureData,
+  })
+  if (error) throw error
+  return data as unknown as Contract
+}
+
 export async function requestContractDeletion(contractId: string, reason = ''): Promise<Contract> {
   const { data, error } = await supabase.rpc('request_contract_deletion', {
     p_contract_id: contractId,
