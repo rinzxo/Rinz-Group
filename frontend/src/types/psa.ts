@@ -63,6 +63,10 @@ export type ContractTerms = {
   rinz_responsibilities?: string
   client_responsibilities?: string
   payment_terms?: string
+  late_payment_policy?: string
+  revenue_share_pct?: number
+  revenue_share_basis?: 'gross_revenue' | 'net_profit'
+  revenue_share_label?: string
   ip_ownership_mode?: IpOwnershipMode
   nda_duration_years?: number
   termination_notice_days?: number

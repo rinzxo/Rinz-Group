@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, FileText, Key, PencilSimple, Plus, Trash, X } from '@phosphor-icons/react'
+import { Capacitor } from '@capacitor/core'
+import { Check, Copy, FileArrowUp, FileText, Key, PencilSimple, Plus, Trash, X } from '@phosphor-icons/react'
 import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
 import { ContractDocumentView, DEFAULT_CONTRACT_TERMS } from '../../components/ContractDocumentView'
@@ -103,6 +104,7 @@ export function CrmPage() {
   const [isContractModalOpen, setIsContractModalOpen] = useState(false)
   const [editingContractId, setEditingContractId] = useState<string | null>(null)
   const [viewingContract, setViewingContract] = useState<Contract | null>(null)
+  const [isLearningDocx, setIsLearningDocx] = useState(false)
   const [conForm, setConForm] = useState({
     account_id: '',
     contract_number: '',
@@ -121,6 +123,9 @@ export function CrmPage() {
     rinz_responsibilities: DEFAULT_CONTRACT_TERMS.rinz_responsibilities,
     client_responsibilities: DEFAULT_CONTRACT_TERMS.client_responsibilities,
     payment_terms: DEFAULT_CONTRACT_TERMS.payment_terms,
+    late_payment_policy: DEFAULT_CONTRACT_TERMS.late_payment_policy,
+    revenue_share_pct: 0,
+    revenue_share_basis: 'gross_revenue' as 'gross_revenue' | 'net_profit',
     ip_ownership_mode: DEFAULT_CONTRACT_TERMS.ip_ownership_mode as IpOwnershipMode,
     nda_duration_years: DEFAULT_CONTRACT_TERMS.nda_duration_years,
     termination_notice_days: DEFAULT_CONTRACT_TERMS.termination_notice_days,
@@ -348,8 +353,10 @@ export function CrmPage() {
 
   const openNewContractModal = () => {
     setEditingContractId(null)
+    const firstAcc = accounts[0]
+    const linked = firstAcc?.business_asset_id ? externalAssets.find((a) => a.id === firstAcc.business_asset_id) : undefined
     setConForm({
-      account_id: accounts[0]?.id || '',
+      account_id: firstAcc?.id || '',
       contract_number: '',
       title: '',
       sla_policy_id: slas[0]?.id || '',
@@ -366,7 +373,10 @@ export function CrmPage() {
       rinz_responsibilities: DEFAULT_CONTRACT_TERMS.rinz_responsibilities,
       client_responsibilities: DEFAULT_CONTRACT_TERMS.client_responsibilities,
       payment_terms: DEFAULT_CONTRACT_TERMS.payment_terms,
-      ip_ownership_mode: DEFAULT_CONTRACT_TERMS.ip_ownership_mode,
+      late_payment_policy: DEFAULT_CONTRACT_TERMS.late_payment_policy,
+      revenue_share_pct: linked ? Number(linked.ownership_pct || 0) : 0,
+      revenue_share_basis: 'gross_revenue',
+      ip_ownership_mode: linked ? 'joint_revenue_share' : DEFAULT_CONTRACT_TERMS.ip_ownership_mode,
       nda_duration_years: DEFAULT_CONTRACT_TERMS.nda_duration_years,
       termination_notice_days: DEFAULT_CONTRACT_TERMS.termination_notice_days,
     })
@@ -379,6 +389,8 @@ export function CrmPage() {
       return
     }
     const t = { ...DEFAULT_CONTRACT_TERMS, ...(c.contract_terms || {}) }
+    const acc = accounts.find((a) => a.id === c.account_id)
+    const linked = acc?.business_asset_id ? externalAssets.find((a) => a.id === acc.business_asset_id) : undefined
     setEditingContractId(c.id)
     setConForm({
       account_id: c.account_id,
@@ -398,6 +410,9 @@ export function CrmPage() {
       rinz_responsibilities: t.rinz_responsibilities,
       client_responsibilities: t.client_responsibilities,
       payment_terms: t.payment_terms,
+      late_payment_policy: t.late_payment_policy,
+      revenue_share_pct: Number(t.revenue_share_pct || linked?.ownership_pct || 0),
+      revenue_share_basis: t.revenue_share_basis || 'gross_revenue',
       ip_ownership_mode: t.ip_ownership_mode,
       nda_duration_years: Number(t.nda_duration_years || 2),
       termination_notice_days: Number(t.termination_notice_days || 30),
@@ -405,16 +420,69 @@ export function CrmPage() {
     setIsContractModalOpen(true)
   }
 
+  const handleLearnContractDocx = async (file: File | null) => {
+    if (!file) return
+    setIsLearningDocx(true)
+    try {
+      const isLocalHost =
+        typeof window !== 'undefined' &&
+        !Capacitor.isNativePlatform() &&
+        (window.location.hostname === 'localhost' || window.location.hostname.endsWith('.localhost'))
+      const defaultApi = isLocalHost ? 'http://localhost:4000/api' : 'https://api.rinzgroup.biz.id/api'
+      const rawApi = (import.meta.env.VITE_API_BASE_URL || defaultApi).replace(/\/$/, '')
+      const endpoint = rawApi.endsWith('/api')
+        ? `${rawApi}/crm/learn-contract-template`
+        : `${rawApi}/api/crm/learn-contract-template`
+
+      const fd = new FormData()
+      fd.append('file', file)
+      const res = await fetch(endpoint, { method: 'POST', body: fd })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || data.message || `HTTP ${res.status}`)
+
+      const t = data.terms || {}
+      setConForm((prev) => ({
+        ...prev,
+        scope_items: t.scope_items || prev.scope_items,
+        out_of_scope_policy: t.out_of_scope_policy || prev.out_of_scope_policy,
+        rinz_responsibilities: t.rinz_responsibilities || prev.rinz_responsibilities,
+        client_responsibilities: t.client_responsibilities || prev.client_responsibilities,
+        payment_terms: t.payment_terms || prev.payment_terms,
+        late_payment_policy: t.late_payment_policy || prev.late_payment_policy,
+        revenue_share_pct: Number(t.revenue_share_pct) > 0 ? Number(t.revenue_share_pct) : prev.revenue_share_pct,
+        revenue_share_basis: t.revenue_share_basis || prev.revenue_share_basis,
+        ip_ownership_mode: t.ip_ownership_mode || prev.ip_ownership_mode,
+        nda_duration_years: Number(t.nda_duration_years || prev.nda_duration_years),
+        termination_notice_days: Number(t.termination_notice_days || prev.termination_notice_days),
+        custom_clauses: data.custom_clauses || prev.custom_clauses,
+      }))
+      await showAlert(
+        data.summary || 'Template berhasil dipelajari AI dan seluruh pasal kontrak telah diisi otomatis.',
+        'Template Dipelajari'
+      )
+    } catch (err: any) {
+      await showAlert('Gagal mempelajari template: ' + (err.message || 'Unknown error'), 'Error')
+    } finally {
+      setIsLearningDocx(false)
+    }
+  }
+
   const handleSaveContract = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!conForm.account_id || !conForm.contract_number.trim() || !conForm.title.trim()) return
     setIsSaving(true)
+    const selAcc = accounts.find((a) => a.id === conForm.account_id)
+    const selAsset = selAcc?.business_asset_id ? externalAssets.find((a) => a.id === selAcc.business_asset_id) : undefined
     const contractTerms = {
       scope_items: conForm.scope_items.trim(),
       out_of_scope_policy: conForm.out_of_scope_policy.trim(),
       rinz_responsibilities: conForm.rinz_responsibilities.trim(),
       client_responsibilities: conForm.client_responsibilities.trim(),
       payment_terms: conForm.payment_terms.trim(),
+      late_payment_policy: conForm.late_payment_policy.trim(),
+      revenue_share_pct: Math.min(100, Math.max(0, Number(conForm.revenue_share_pct) || 0)),
+      revenue_share_basis: conForm.revenue_share_basis,
+      revenue_share_label: selAsset?.name || selAcc?.name || '',
       ip_ownership_mode: conForm.ip_ownership_mode,
       nda_duration_years: Math.max(1, Number(conForm.nda_duration_years) || 2),
       termination_notice_days: Math.max(7, Number(conForm.termination_notice_days) || 30),
@@ -1148,9 +1216,51 @@ export function CrmPage() {
               </button>
             </div>
             <form onSubmit={handleSaveContract} className="mt-4 space-y-3.5 text-xs">
+              {/* IMPOR & PELAJARI TEMPLATE .DOCX / .PDF */}
+              <div className="flex flex-col justify-between gap-2 rounded-lg border border-dashed border-[#0B0B0D]/25 bg-[#F6F6F5] p-3.5 sm:flex-row sm:items-center">
+                <div>
+                  <p className="font-bold text-[#0B0B0D]">Pelajari Template Kontrak (.docx / .pdf)</p>
+                  <p className="text-[11px] text-[#4B4B52]">
+                    Unggah contoh kontrak Word/PDF agar AI mengekstrak &amp; mengisi otomatis seluruh pasal di bawah.
+                  </p>
+                </div>
+                <label className="inline-flex min-h-[36px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0B0B0D] px-3.5 text-[11px] font-bold text-white hover:bg-[#27272A]">
+                  <FileArrowUp size={14} weight="bold" aria-hidden="true" />
+                  <span>{isLearningDocx ? 'AI Mempelajari...' : 'Upload .docx / .pdf'}</span>
+                  <input
+                    type="file"
+                    accept=".docx,.pdf"
+                    disabled={isLearningDocx}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null
+                      e.target.value = ''
+                      void handleLearnContractDocx(f)
+                    }}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
               <div>
                 <label htmlFor="con-acc" className="mb-1 block font-semibold text-[#27272A]">Klien</label>
-                <select id="con-acc" required value={conForm.account_id} onChange={(e) => setConForm({ ...conForm, account_id: e.target.value })} className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-sm">
+                <select
+                  id="con-acc"
+                  required
+                  value={conForm.account_id}
+                  onChange={(e) => {
+                    const nextAccId = e.target.value
+                    const nextAcc = accounts.find((a) => a.id === nextAccId)
+                    const nextAsset = nextAcc?.business_asset_id
+                      ? externalAssets.find((a) => a.id === nextAcc.business_asset_id)
+                      : undefined
+                    setConForm((prev) => ({
+                      ...prev,
+                      account_id: nextAccId,
+                      revenue_share_pct: nextAsset ? Number(nextAsset.ownership_pct || 0) : prev.revenue_share_pct,
+                    }))
+                  }}
+                  className="min-h-[42px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-3 text-sm"
+                >
                   {accounts.map((a) => (
                     <option key={a.id} value={a.id}>{a.code} · {a.name}</option>
                   ))}
@@ -1226,9 +1336,46 @@ export function CrmPage() {
                     <textarea id="con-client-resp" rows={3} value={conForm.client_responsibilities} onChange={(e) => setConForm({ ...conForm, client_responsibilities: e.target.value })} className="w-full rounded-lg border border-[#0B0B0D]/18 bg-white p-2.5 text-xs" />
                   </div>
                 </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="con-rev-pct" className="mb-1 block font-semibold text-[#27272A]">
+                      Bab 4 · Persentase Bagi Hasil Rinz (%)
+                    </label>
+                    <input
+                      id="con-rev-pct"
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.5"
+                      value={conForm.revenue_share_pct}
+                      onChange={(e) => setConForm({ ...conForm, revenue_share_pct: Number(e.target.value) })}
+                      className="min-h-[38px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-2.5 text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="con-rev-basis" className="mb-1 block font-semibold text-[#27272A]">
+                      Basis Perhitungan Bagi Hasil
+                    </label>
+                    <select
+                      id="con-rev-basis"
+                      value={conForm.revenue_share_basis}
+                      onChange={(e) =>
+                        setConForm({ ...conForm, revenue_share_basis: e.target.value as 'gross_revenue' | 'net_profit' })
+                      }
+                      className="min-h-[38px] w-full rounded-lg border border-[#0B0B0D]/18 bg-white px-2.5 text-xs"
+                    >
+                      <option value="gross_revenue">Pendapatan Kotor (Gross Revenue)</option>
+                      <option value="net_profit">Laba Bersih (Net Profit)</option>
+                    </select>
+                  </div>
+                </div>
                 <div>
                   <label htmlFor="con-pay-terms" className="mb-1 block font-semibold text-[#27272A]">Bab 4 · Termin Pembayaran &amp; Transparansi Uang</label>
                   <textarea id="con-pay-terms" rows={2} value={conForm.payment_terms} onChange={(e) => setConForm({ ...conForm, payment_terms: e.target.value })} className="w-full rounded-lg border border-[#0B0B0D]/18 bg-white p-2.5 text-xs" />
+                </div>
+                <div>
+                  <label htmlFor="con-late-pay" className="mb-1 block font-semibold text-[#27272A]">Bab 4 · Konsekuensi Keterlambatan Pembayaran (Grace Period &amp; Denda)</label>
+                  <textarea id="con-late-pay" rows={2} value={conForm.late_payment_policy} onChange={(e) => setConForm({ ...conForm, late_payment_policy: e.target.value })} className="w-full rounded-lg border border-[#0B0B0D]/18 bg-white p-2.5 text-xs" />
                 </div>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div>

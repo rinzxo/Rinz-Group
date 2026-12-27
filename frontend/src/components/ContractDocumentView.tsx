@@ -32,6 +32,11 @@ export const DEFAULT_CONTRACT_TERMS: Required<ContractTerms> = {
     '1. Menyediakan akses, materi, informasi, dan umpan balik yang dibutuhkan tepat waktu agar jadwal tidak terhambat.\n2. Berhak meninjau hasil pekerjaan, mengajukan catatan diskusi, serta meminta klarifikasi tagihan.\n3. Melaksanakan komitmen pembayaran atau rekonsiliasi bagi hasil sesuai termin yang disepakati.',
   payment_terms:
     'Tagihan diterbitkan secara transparan melalui ERP Billing Rinz Group dengan termin pembayaran Net 14 hari kalender sejak invoice diterima. Untuk skema bagi hasil, rekonsiliasi omzet/profit dilakukan bersama setiap akhir bulan sebelum penarikan.',
+  late_payment_policy:
+    'Apabila pembayaran melewati jatuh tempo, diberikan masa tenggang (grace period) 7 hari kalender disertai pengingat tertulis. Jika melewati masa tenggang tanpa kesepakatan penjadwalan ulang, PIHAK PERTAMA berhak mengenakan denda keterlambatan sebesar 1% per minggu (maksimal 5% dari nilai tagihan) dan/atau menangguhkan sementara layanan non-darurat hingga kewajiban diselesaikan.',
+  revenue_share_pct: 0,
+  revenue_share_basis: 'gross_revenue',
+  revenue_share_label: '',
   ip_ownership_mode: 'client_full',
   nda_duration_years: 2,
   termination_notice_days: 30,
@@ -43,7 +48,9 @@ const REVISION_FIELD_OPTIONS = [
   { value: 'out_of_scope_policy', label: 'Bab 2: Aturan Di Luar Scope (Out-of-Scope)' },
   { value: 'rinz_responsibilities', label: 'Bab 3: Tanggung Jawab Rinz Group' },
   { value: 'client_responsibilities', label: 'Bab 3: Tanggung Jawab Klien' },
+  { value: 'revenue_share_pct', label: 'Bab 4: Persentase Bagi Hasil Rinz (%)' },
   { value: 'payment_terms', label: 'Bab 4: Termin Pembayaran & Rekonsiliasi' },
+  { value: 'late_payment_policy', label: 'Bab 4: Konsekuensi Keterlambatan Pembayaran' },
   { value: 'ip_ownership_mode', label: 'Bab 5: Skema Kepemilikan HKI / IP' },
   { value: 'nda_duration_years', label: 'Bab 5: Durasi Mutual NDA (Tahun)' },
   { value: 'termination_notice_days', label: 'Bab 6: Notice Pengakhiran (Hari)' },
@@ -573,26 +580,33 @@ export function ContractDocumentView({
             <ul style={{ paddingLeft: '22px', margin: '0 0 12px 0', listStyleType: 'disc' }}>
               <li style={{ marginBottom: '6px', textAlign: 'justify' }}>
                 <strong>Skema Komersial Utama:</strong>{' '}
-                {linkedAsset ? (
-                  Number(contract.monthly_retainer_idr) > 0 ? (
+                {(() => {
+                  const pct = Number(terms.revenue_share_pct || linkedAsset?.ownership_pct || 0)
+                  const basisLabel =
+                    terms.revenue_share_basis === 'net_profit'
+                      ? 'Laba Bersih (Net Profit)'
+                      : 'Pendapatan Kotor (Gross Revenue)'
+                  const assetName = terms.revenue_share_label || linkedAsset?.name || clientName
+                  if (pct > 0) {
+                    return Number(contract.monthly_retainer_idr) > 0 ? (
+                      <>
+                        Hybrid — Retainer tetap <strong>{formatIDR(contract.monthly_retainer_idr)}/bulan</strong>{' '}
+                        ditambah skema bagi hasil porsi Rinz Group sebesar <strong>{pct}%</strong> dari{' '}
+                        <strong>{basisLabel}</strong> ({assetName}).
+                      </>
+                    ) : (
+                      <>
+                        Kemitraan Bagi Hasil Murni — Porsi Rinz Group sebesar <strong>{pct}%</strong> dari{' '}
+                        <strong>{basisLabel}</strong> ({assetName}), tanpa biaya retainer tetap bulanan.
+                      </>
+                    )
+                  }
+                  return (
                     <>
-                      Hybrid — Retainer tetap <strong>{formatIDR(contract.monthly_retainer_idr)}/bulan</strong>{' '}
-                      ditambah bagi hasil porsi Rinz Group sebesar{' '}
-                      <strong>{Number(linkedAsset.ownership_pct)}%</strong> dari unit/aset{' '}
-                      <strong>{linkedAsset.name}</strong>.
-                    </>
-                  ) : (
-                    <>
-                      Kemitraan Bagi Hasil Murni — Porsi Rinz Group sebesar{' '}
-                      <strong>{Number(linkedAsset.ownership_pct)}%</strong> dari pendapatan/aset{' '}
-                      <strong>{linkedAsset.name}</strong> (tanpa retainer tetap bulanan).
+                      Retainer layanan sebesar <strong>{formatIDR(contract.monthly_retainer_idr)}/bulan</strong>.
                     </>
                   )
-                ) : (
-                  <>
-                    Retainer layanan sebesar <strong>{formatIDR(contract.monthly_retainer_idr)}/bulan</strong>.
-                  </>
-                )}
+                })()}
               </li>
               <li style={{ marginBottom: '6px', textAlign: 'justify' }}>
                 <strong>Tarif Overage / Out-of-Scope:</strong>{' '}
@@ -602,6 +616,9 @@ export function ContractDocumentView({
               </li>
               <li style={{ marginBottom: '6px', textAlign: 'justify' }}>
                 <strong>Termin &amp; Mekanisme Pembayaran:</strong> {terms.payment_terms}
+              </li>
+              <li style={{ marginBottom: '6px', textAlign: 'justify' }}>
+                <strong>Konsekuensi Keterlambatan Pembayaran:</strong> {terms.late_payment_policy}
               </li>
             </ul>
 

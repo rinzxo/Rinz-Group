@@ -3,6 +3,7 @@ import dotenv from 'dotenv'
 import express from 'express'
 import multer from 'multer'
 import webpush from 'web-push'
+import zlib from 'node:zlib'
 import { GoogleGenAI } from '@google/genai'
 import { parseJagoPdfBuffer } from './services/jagoPdfParser.js'
 import { cloudinaryConfig, createCloudinarySignature, getCloudinaryPublicConfig, hasCloudinaryConfig } from './cloudinary.js'
@@ -1259,6 +1260,131 @@ FORMAT OUTPUT WAJIB JSON MURNI:
   } catch (error) {
     console.error('Executive Agent error:', error)
     sendError(res, error, 'Gagal memproses perintah Asisten Dirut.')
+  }
+})
+
+// Pure-Node .docx text extractor (reads word/document.xml from ZIP without extra deps)
+function extractDocxText(buffer) {
+  let offset = 0
+  while (offset + 30 <= buffer.length) {
+    if (buffer.readUInt32LE(offset) !== 0x04034b50) break
+    const method = buffer.readUInt16LE(offset + 8)
+    const compSize = buffer.readUInt32LE(offset + 18)
+    const nameLen = buffer.readUInt16LE(offset + 26)
+    const extraLen = buffer.readUInt16LE(offset + 28)
+    const name = buffer.toString('utf8', offset + 30, offset + 30 + nameLen)
+    const dataStart = offset + 30 + nameLen + extraLen
+    const dataEnd = dataStart + compSize
+    if (name === 'word/document.xml') {
+      const slice = buffer.subarray(dataStart, dataEnd)
+      const xml = method === 8 ? zlib.inflateRawSync(slice).toString('utf8') : slice.toString('utf8')
+      return xml
+        .replace(/<\/w:p>/g, '\n')
+        .replace(/<\/w:tr>/g, '\n')
+        .replace(/<w:tab\/>/g, ' ')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+    }
+    if (compSize === 0) break
+    offset = dataEnd
+  }
+  return ''
+}
+
+app.post('/api/crm/learn-contract-template', execAgentUpload.single('file'), async (req, res) => {
+  try {
+    const apiKey = process.env.GEMINI_API_KEY?.trim()
+    if (!apiKey) {
+      return res.status(500).json({ error: 'GEMINI_API_KEY belum dikonfigurasi di server.' })
+    }
+
+    const rawText = typeof req.body?.rawText === 'string' ? req.body.rawText.trim() : ''
+    if (!req.file && !rawText) {
+      return res.status(400).json({ error: 'Unggah file template (.docx / .pdf) atau tempel teks kontrak.' })
+    }
+
+    const parts = []
+    if (req.file) {
+      const lowerName = String(req.file.originalname || '').toLowerCase()
+      const isDocx =
+        lowerName.endsWith('.docx') ||
+        req.file.mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      if (isDocx) {
+        const docxText = extractDocxText(req.file.buffer)
+        if (!docxText) {
+          return res.status(400).json({ error: 'File .docx tidak dapat dibaca atau kosong.' })
+        }
+        parts.push({ text: `Isi dokumen template .docx (${req.file.originalname}):\n${docxText.slice(0, 24000)}` })
+      } else {
+        parts.push({
+          inlineData: {
+            mimeType: req.file.mimetype || 'application/pdf',
+            data: req.file.buffer.toString('base64'),
+          },
+        })
+      }
+    }
+    if (rawText) {
+      parts.push({ text: `Teks tambahan:\n${rawText.slice(0, 12000)}` })
+    }
+
+    parts.push({
+      text: `Pelajari dokumen kontrak / perjanjian kerja sama di atas secara menyeluruh, lalu ekstrak formula pasalnya ke dalam JSON MURNI agar CRM Rinz Group dapat langsung memakainya sebagai kontrak kemitraan dua arah yang jelas dan seimbang.
+Format JSON WAJIB:
+{
+  "summary": "Ringkasan 1 kalimat hal penting yang dipelajari dari template ini",
+  "scope_items": "Daftar bernomor ruang lingkup & deliverables utama dari template",
+  "out_of_scope_policy": "Aturan pekerjaan di luar scope / addendum",
+  "rinz_responsibilities": "Daftar bernomor tanggung jawab & komitmen Pihak Pertama (Rinz Group)",
+  "client_responsibilities": "Daftar bernomor tanggung jawab & hak Pihak Kedua (Klien)",
+  "payment_terms": "Termin pembayaran, jadwal invoice, dan mekanisme rekonsiliasi",
+  "late_payment_policy": "Aturan grace period & konsekuensi/denda/penangguhan jika terjadi keterlambatan pembayaran",
+  "revenue_share_pct": 0,
+  "revenue_share_basis": "gross_revenue" | "net_profit",
+  "ip_ownership_mode": "client_full" | "joint_revenue_share" | "rinz_licensed",
+  "nda_duration_years": 2,
+  "termination_notice_days": 30,
+  "custom_clauses": "Pasal penting lain dari dokumen template yang tidak tercakup di atas (kosongkan jika tidak ada)"
+}`,
+    })
+
+    const aiText = await generateGeminiText({
+      apiKey,
+      model: 'gemini-2.5-flash',
+      userParts: parts,
+      temperature: 0.2,
+      jsonMode: true,
+    })
+
+    const parsed = extractJsonObject(aiText)
+    res.json({
+      summary: parsed.summary || 'Template kontrak berhasil dipelajari.',
+      terms: {
+        scope_items: parsed.scope_items || '',
+        out_of_scope_policy: parsed.out_of_scope_policy || '',
+        rinz_responsibilities: parsed.rinz_responsibilities || '',
+        client_responsibilities: parsed.client_responsibilities || '',
+        payment_terms: parsed.payment_terms || '',
+        late_payment_policy: parsed.late_payment_policy || '',
+        revenue_share_pct: Number(parsed.revenue_share_pct || 0),
+        revenue_share_basis: parsed.revenue_share_basis === 'net_profit' ? 'net_profit' : 'gross_revenue',
+        ip_ownership_mode: ['client_full', 'joint_revenue_share', 'rinz_licensed'].includes(parsed.ip_ownership_mode)
+          ? parsed.ip_ownership_mode
+          : 'client_full',
+        nda_duration_years: Math.max(1, Number(parsed.nda_duration_years || 2)),
+        termination_notice_days: Math.max(7, Number(parsed.termination_notice_days || 30)),
+      },
+      custom_clauses: parsed.custom_clauses || '',
+    })
+  } catch (error) {
+    console.error('CRM learn contract template error:', error)
+    sendError(res, error, 'Gagal mempelajari template kontrak.')
   }
 })
 
