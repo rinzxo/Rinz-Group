@@ -46,6 +46,64 @@ function formatBankInstruction(acc: CompanyBankAccount): string {
   return `${acc.bank_name} ${acc.account_number} a.n. ${acc.account_holder} (${acc.label})`
 }
 
+const ID_MONTH_MAP: Record<string, string> = {
+  januari: '01', jan: '01',
+  februari: '02', feb: '02',
+  maret: '03', mar: '03',
+  april: '04', apr: '04',
+  mei: '05',
+  juni: '06', jun: '06',
+  juli: '07', jul: '07',
+  agustus: '08', agu: '08', agt: '08',
+  september: '09', sep: '09',
+  oktober: '10', okt: '10',
+  november: '11', nov: '11',
+  desember: '12', des: '12',
+}
+
+function matchesInvoiceBillingPeriod(inv: Invoice, filter: DateFilterState): boolean {
+  if (filter.mode === 'all_time') return true
+
+  const periodText = String(inv.billing_period || '').toLowerCase().trim()
+  const yearMatch = periodText.match(/\b(20\d{2})\b/)
+  const yearStr = yearMatch?.[1]
+
+  let monthNum: string | null = null
+  for (const [name, num] of Object.entries(ID_MONTH_MAP)) {
+    if (new RegExp(`\\b${name}\\b`, 'i').test(periodText)) {
+      monthNum = num
+      break
+    }
+  }
+
+  if (filter.mode === 'year') {
+    if (yearStr) return yearStr === filter.year
+    return matchesDateFilter(inv.issue_date || inv.created_at, filter)
+  }
+
+  if (filter.mode === 'month') {
+    if (yearStr && monthNum) return `${yearStr}-${monthNum}` === filter.month
+    return matchesDateFilter(inv.issue_date || inv.created_at, filter)
+  }
+
+  // date_range mode: check overlap with explicit day range or month in billing_period
+  if (yearStr && monthNum) {
+    const dayRangeMatch = periodText.match(/\b(\d{1,2})\s*(?:-|s\.?d\.?|sampai)\s*(\d{1,2})\b/)
+    const lastDay = new Date(Number(yearStr), Number(monthNum), 0).getDate()
+    const pStart = dayRangeMatch
+      ? `${yearStr}-${monthNum}-${String(Math.min(lastDay, Math.max(1, Number(dayRangeMatch[1])))).padStart(2, '0')}`
+      : `${yearStr}-${monthNum}-01`
+    const pEnd = dayRangeMatch
+      ? `${yearStr}-${monthNum}-${String(Math.min(lastDay, Math.max(1, Number(dayRangeMatch[2])))).padStart(2, '0')}`
+      : `${yearStr}-${monthNum}-${String(lastDay).padStart(2, '0')}`
+    const fFrom = filter.from <= filter.to ? filter.from : filter.to
+    const fTo = filter.from <= filter.to ? filter.to : filter.from
+    return pStart <= fTo && pEnd >= fFrom
+  }
+
+  return matchesDateFilter(inv.issue_date || inv.created_at, filter)
+}
+
 export function ErpBillingPage() {
   const { profile } = useMember()
   const { showAlert } = useUI()
@@ -181,6 +239,20 @@ export function ErpBillingPage() {
   )
   const selectedAssetBucket = selectedAssetLookup.bucket
 
+  const modalAssetPaidSummary = useMemo(() => {
+    if (!selectedAsset) return { paidInPeriod: 0, paidCount: 0 }
+    const matched = invoices.filter(
+      (inv) =>
+        inv.status !== 'void' &&
+        Number(inv.paid_amount_idr || 0) > 0 &&
+        (inv.business_asset_id === selectedAsset.id ||
+          inv.accounts?.code?.toUpperCase() === selectedAsset.ticker.toUpperCase()) &&
+        matchesInvoiceBillingPeriod(inv, modalFilter)
+    )
+    const paidInPeriod = matched.reduce((s, inv) => s + Number(inv.paid_amount_idr || 0), 0)
+    return { paidInPeriod, paidCount: matched.length }
+  }, [invoices, selectedAsset, modalFilter])
+
   // Re-fetch live feeds with date range whenever modalFilter changes to a specific range
   useEffect(() => {
     if (!isCreateOpen) return
@@ -200,18 +272,19 @@ export function ErpBillingPage() {
     return contracts.find((c) => c.account_id === selectedAccountId && c.status === 'active') || null
   }, [contracts, selectedAccountId])
 
-  // Auto-fill dynamic nominal from live database/API feeds (asset share) or active contract (manual)
+  // Auto-fill dynamic nominal from live database/API feeds (deducting partial payments already done) or active contract (manual)
   useEffect(() => {
     if (!isCreateOpen) return
     if (billMode === 'asset_share' && selectedAsset) {
       const basis = selectedAssetBucket.net_profit_idr > 0
         ? selectedAssetBucket.net_profit_idr
         : selectedAssetBucket.gross_revenue_idr
-      const share = selectedAssetBucket.rinz_share_idr > 0
+      const grossShare = selectedAssetBucket.rinz_share_idr > 0
         ? Math.round(selectedAssetBucket.rinz_share_idr)
         : Math.round((basis * Number(selectedAsset.ownership_pct || 0)) / 100)
+      const remainingShare = Math.max(0, grossShare - modalAssetPaidSummary.paidInPeriod)
       setGrossRevenue(basis > 0 ? String(Math.round(basis)) : '')
-      setManualAmount(share > 0 ? String(share) : '')
+      setManualAmount(remainingShare > 0 ? String(remainingShare) : grossShare > 0 ? '0' : '')
     } else if (billMode === 'manual' && selectedAccountId) {
       const retainer = Number(selectedClientContract?.monthly_retainer_idr || 0)
       if (retainer > 0) {
@@ -228,15 +301,15 @@ export function ErpBillingPage() {
         setManualAmount(bucket.rinz_share_idr > 0 ? String(Math.round(bucket.rinz_share_idr)) : '')
       }
     }
-  }, [isCreateOpen, billMode, selectedAssetId, modalFilter, selectedAccountId, selectedAssetBucket, selectedClientContract])
+  }, [isCreateOpen, billMode, selectedAssetId, modalFilter, selectedAccountId, selectedAssetBucket, selectedClientContract, modalAssetPaidSummary])
 
   const computedShareAmount = useMemo(() => {
     if (billMode !== 'asset_share') return Number(manualAmount) || 0
-    if (manualAmount) return Number(manualAmount) || 0
+    if (manualAmount !== '') return Number(manualAmount) || 0
     const rev = Number(grossRevenue) || 0
     const pct = Number(selectedAsset?.ownership_pct || 0)
-    return Math.round((rev * pct) / 100)
-  }, [billMode, grossRevenue, manualAmount, selectedAsset])
+    return Math.max(0, Math.round((rev * pct) / 100) - modalAssetPaidSummary.paidInPeriod)
+  }, [billMode, grossRevenue, manualAmount, selectedAsset, modalAssetPaidSummary.paidInPeriod])
 
   const filteredInvoices = useMemo(
     () => invoices.filter((i) => matchesDateFilter(i.issue_date || i.created_at, pageFilter)),
@@ -300,9 +373,13 @@ export function ErpBillingPage() {
       }
       targetAccountId = linkedAcc.id
       if (!finalDesc) {
+        const partialNote =
+          modalAssetPaidSummary.paidInPeriod > 0
+            ? ` (Sisa setelah parsial masuk ${formatIDR(modalAssetPaidSummary.paidInPeriod)})`
+            : ''
         finalDesc = grossRevenue
-          ? `Bagi Hasil ${selectedAsset.name} (${selectedAsset.ownership_pct}% dari omzet ${formatIDR(Number(grossRevenue))}) · ${billingPeriod}`
-          : `Penarikan Bagi Hasil ${selectedAsset.name} (${selectedAsset.ownership_pct}%) · ${billingPeriod}`
+          ? `Bagi Hasil ${selectedAsset.name} (${selectedAsset.ownership_pct}% dari omzet ${formatIDR(Number(grossRevenue))})${partialNote} · ${billingPeriod}`
+          : `Penarikan Bagi Hasil ${selectedAsset.name} (${selectedAsset.ownership_pct}%)${partialNote} · ${billingPeriod}`
       }
     }
 
@@ -761,6 +838,22 @@ export function ErpBillingPage() {
                           </p>
                         </div>
                       </div>
+                      {modalAssetPaidSummary.paidInPeriod > 0 && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#0B0B0D]/10 bg-white px-2.5 py-2 text-[11px]">
+                          <span className="text-[#4B4B52]">
+                            Sudah Masuk / Parsial ({modalAssetPaidSummary.paidCount} inv):{' '}
+                            <strong className="tabular-nums text-[#0B0B0D]">
+                              -{formatIDR(modalAssetPaidSummary.paidInPeriod)}
+                            </strong>
+                          </span>
+                          <span className="text-[#4B4B52]">
+                            Sisa Perlu Ditagih:{' '}
+                            <strong className="tabular-nums text-[#0B0B0D]">
+                              {formatIDR(Math.max(0, Math.round(selectedAssetBucket.rinz_share_idr) - modalAssetPaidSummary.paidInPeriod))}
+                            </strong>
+                          </span>
+                        </div>
+                      )}
                       {!selectedAssetLookup.exact && selectedAssetLookup.note && (
                         <p className="text-[10px] leading-snug text-[#4B4B52]">{selectedAssetLookup.note}</p>
                       )}
