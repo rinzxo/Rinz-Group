@@ -75,6 +75,16 @@ export type AssetPerformance = {
 
 export type FinancePeriod = 'today' | 'this_month' | 'this_year' | 'all_time'
 
+export type DateFilterMode = 'month' | 'date_range' | 'year' | 'all_time'
+
+export type DateFilterState = {
+  mode: DateFilterMode
+  month: string // YYYY-MM
+  from: string  // YYYY-MM-DD
+  to: string    // YYYY-MM-DD
+  year: string  // YYYY
+}
+
 export type LiveFeedBucket = {
   tx_count: number
   gross_revenue_idr: number
@@ -91,7 +101,9 @@ export type LiveFeedPayload = {
   all_time: LiveFeedBucket
   this_year?: LiveFeedBucket
   this_month: LiveFeedBucket
+  last_month?: LiveFeedBucket
   today: LiveFeedBucket
+  custom_range?: LiveFeedBucket
   updated_at: string
 }
 

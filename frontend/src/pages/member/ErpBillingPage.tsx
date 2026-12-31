@@ -3,6 +3,7 @@ import { Bank, Copy, LockSimple, Plus, Star, Trash, X } from '@phosphor-icons/re
 import { useMember } from '../../context/MemberContext'
 import { useUI } from '../../context/UIContext'
 import { CustomSelect } from '../../components/ui/CustomSelect'
+import { PeriodFilterBar } from '../../components/PeriodFilterBar'
 import {
   createManualInvoice,
   deleteCompanyBankAccount,
@@ -21,13 +22,16 @@ import {
   updateInvoiceStatus,
 } from '../../services/psa'
 import {
+  createDefaultDateFilter,
   fetchBusinessLiveFeeds,
   formatIDR,
-  getFeedBucketForPeriod,
+  getDateFilterRange,
+  getFeedBucketForDateFilter,
+  matchesDateFilter,
   mergeLiveFeeds,
   readCachedLiveFeeds,
 } from '../../services/finance'
-import type { BusinessLiveFeed, FinancePeriod } from '../../types/finance'
+import type { BusinessLiveFeed, DateFilterState } from '../../types/finance'
 import type {
   Account,
   CompanyBankAccount,
@@ -51,7 +55,8 @@ export function ErpBillingPage() {
   const [contracts, setContracts] = useState<Contract[]>([])
   const [assets, setAssets] = useState<ExternalBusinessAsset[]>([])
   const [liveFeeds, setLiveFeeds] = useState<BusinessLiveFeed[]>(() => readCachedLiveFeeds())
-  const [feedPeriod, setFeedPeriod] = useState<FinancePeriod>('this_month')
+  const [pageFilter, setPageFilter] = useState<DateFilterState>(() => createDefaultDateFilter('all_time'))
+  const [modalFilter, setModalFilter] = useState<DateFilterState>(() => createDefaultDateFilter('month'))
   const [timeLogs, setTimeLogs] = useState<WorkTimeLog[]>([])
   const [expenses, setExpenses] = useState<WorkExpense[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -170,10 +175,25 @@ export function ErpBillingPage() {
     return liveFeeds.find((f) => f.ticker.toUpperCase() === selectedAsset.ticker.toUpperCase())
   }, [liveFeeds, selectedAsset])
 
-  const selectedAssetBucket = useMemo(
-    () => getFeedBucketForPeriod(selectedAssetFeed, feedPeriod),
-    [selectedAssetFeed, feedPeriod]
+  const selectedAssetLookup = useMemo(
+    () => getFeedBucketForDateFilter(selectedAssetFeed, modalFilter),
+    [selectedAssetFeed, modalFilter]
   )
+  const selectedAssetBucket = selectedAssetLookup.bucket
+
+  // Re-fetch live feeds with date range whenever modalFilter changes to a specific range
+  useEffect(() => {
+    if (!isCreateOpen) return
+    const { from, to, label } = getDateFilterRange(modalFilter)
+    if (modalFilter.mode !== 'all_time') {
+      setBillingPeriod(label)
+    }
+    void fetchBusinessLiveFeeds(from && to ? { from, to } : null).then((incoming) => {
+      if (incoming.length > 0) {
+        setLiveFeeds((prev) => mergeLiveFeeds(prev, incoming))
+      }
+    })
+  }, [isCreateOpen, modalFilter])
 
   const selectedClientContract = useMemo(() => {
     if (!selectedAccountId) return null
@@ -204,11 +224,11 @@ export function ErpBillingPage() {
         const feed = linkedAsset
           ? liveFeeds.find((f) => f.ticker.toUpperCase() === linkedAsset.ticker.toUpperCase())
           : undefined
-        const bucket = getFeedBucketForPeriod(feed, 'this_month')
+        const bucket = getFeedBucketForDateFilter(feed, modalFilter).bucket
         setManualAmount(bucket.rinz_share_idr > 0 ? String(Math.round(bucket.rinz_share_idr)) : '')
       }
     }
-  }, [isCreateOpen, billMode, selectedAssetId, feedPeriod, selectedAccountId, selectedAssetBucket, selectedClientContract])
+  }, [isCreateOpen, billMode, selectedAssetId, modalFilter, selectedAccountId, selectedAssetBucket, selectedClientContract])
 
   const computedShareAmount = useMemo(() => {
     if (billMode !== 'asset_share') return Number(manualAmount) || 0
@@ -218,9 +238,23 @@ export function ErpBillingPage() {
     return Math.round((rev * pct) / 100)
   }, [billMode, grossRevenue, manualAmount, selectedAsset])
 
+  const filteredInvoices = useMemo(
+    () => invoices.filter((i) => matchesDateFilter(i.issue_date || i.created_at, pageFilter)),
+    [invoices, pageFilter]
+  )
+  const filteredTimeLogs = useMemo(
+    () => timeLogs.filter((l) => matchesDateFilter(l.work_date || l.created_at, pageFilter)),
+    [timeLogs, pageFilter]
+  )
+  const filteredExpenses = useMemo(
+    () => expenses.filter((e) => matchesDateFilter(e.created_at, pageFilter)),
+    [expenses, pageFilter]
+  )
+  const pagePeriodLabel = useMemo(() => getDateFilterRange(pageFilter).label, [pageFilter])
+
   const assetReconciliation = useMemo(() => {
     return assets.map((asset) => {
-      const matched = invoices.filter(
+      const matched = filteredInvoices.filter(
         (inv) =>
           inv.status !== 'void' &&
           (inv.business_asset_id === asset.id ||
@@ -236,7 +270,7 @@ export function ErpBillingPage() {
         count: matched.length,
       }
     })
-  }, [assets, invoices])
+  }, [assets, filteredInvoices])
 
   const handleCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -353,14 +387,14 @@ export function ErpBillingPage() {
     setTimeout(() => setCopiedId(null), 2000)
   }
 
-  const totalLaborCost = timeLogs.reduce(
+  const totalLaborCost = filteredTimeLogs.reduce(
     (s, l) => s + Number(l.hours || 0) * Number(l.hourly_cost_idr || 0),
     0
   )
-  const totalExpenseCost = expenses.reduce((s, e) => s + Number(e.amount_idr || 0), 0)
+  const totalExpenseCost = filteredExpenses.reduce((s, e) => s + Number(e.amount_idr || 0), 0)
   const totalOperationalCost = totalLaborCost + totalExpenseCost
-  const totalReceived = invoices.reduce((s, i) => s + Number(i.paid_amount_idr || 0), 0)
-  const totalOutstanding = invoices
+  const totalReceived = filteredInvoices.reduce((s, i) => s + Number(i.paid_amount_idr || 0), 0)
+  const totalOutstanding = filteredInvoices
     .filter((i) => i.status !== 'void')
     .reduce((s, i) => s + Math.max(0, Number(i.total_idr || 0) - Number(i.paid_amount_idr || 0)), 0)
 
@@ -409,6 +443,15 @@ export function ErpBillingPage() {
           )}
         </div>
       </header>
+
+      {/* FILTER PERIODE DATA BILLING & COSTING (BULANAN / HARIAN / TAHUNAN / SEMUA) */}
+      <div className="flex flex-col justify-between gap-2 rounded-xl border border-[#0B0B0D]/10 bg-white p-4 sm:flex-row sm:items-center">
+        <div>
+          <p className="text-xs font-bold text-[#0B0B0D]">Filter Periode Data</p>
+          <p className="text-[11px] text-[#4B4B52]">Menampilkan: <strong>{pagePeriodLabel}</strong></p>
+        </div>
+        <PeriodFilterBar value={pageFilter} onChange={setPageFilter} compact />
+      </div>
 
       {/* RINGKASAN PER ASET EKSTERNAL */}
       {!isLoading && !loadError && assetReconciliation.length > 0 && (
@@ -465,14 +508,16 @@ export function ErpBillingPage() {
         <div className="grid gap-6 lg:grid-cols-12">
           {/* INVOICES LIST */}
           <section className="space-y-4 lg:col-span-8">
-            <h2 className="text-sm font-bold text-[#0B0B0D]">Daftar Tagihan ({invoices.length})</h2>
-            {invoices.length === 0 ? (
+            <h2 className="text-sm font-bold text-[#0B0B0D]">
+              Daftar Tagihan ({filteredInvoices.length}) · {pagePeriodLabel}
+            </h2>
+            {filteredInvoices.length === 0 ? (
               <div className="rounded-xl border border-dashed border-[#0B0B0D]/20 bg-white p-10 text-center text-sm text-[#4B4B52]">
-                Belum ada tagihan. Klik <strong>Buat Tagihan</strong> untuk menagih bagi hasil aset eksternal atau klien proyek.
+                Belum ada tagihan pada periode <strong>{pagePeriodLabel}</strong>. Ubah filter periode atau klik <strong>Buat Tagihan</strong>.
               </div>
             ) : (
               <div className="space-y-4">
-                {invoices.map((inv) => {
+                {filteredInvoices.map((inv) => {
                   const paid = Number(inv.paid_amount_idr || 0)
                   const total = Number(inv.total_idr || 0)
                   const remaining = Math.max(0, total - paid)
@@ -603,7 +648,7 @@ export function ErpBillingPage() {
               <div className="flex justify-between">
                 <span className="text-[#4B4B52]">Total Jam Kerja Tercatat</span>
                 <span className="font-bold text-[#0B0B0D]">
-                  {timeLogs.reduce((s, l) => s + Number(l.hours || 0), 0).toFixed(1)} jam
+                  {filteredTimeLogs.reduce((s, l) => s + Number(l.hours || 0), 0).toFixed(1)} jam
                 </span>
               </div>
               <div className="flex justify-between">
@@ -671,7 +716,7 @@ export function ErpBillingPage() {
                       placeholder="Pilih aset eksternal..."
                       options={assets.map((a) => {
                         const feed = liveFeeds.find((f) => f.ticker.toUpperCase() === a.ticker.toUpperCase())
-                        const b = getFeedBucketForPeriod(feed, feedPeriod)
+                        const b = getFeedBucketForDateFilter(feed, modalFilter).bucket
                         return {
                           value: a.id,
                           label: `${a.name} (${a.ownership_pct}%)`,
@@ -684,34 +729,14 @@ export function ErpBillingPage() {
                     />
                   </div>
 
-                  {/* DATA LIVE DATABASE / API ASET */}
+                  {/* DATA LIVE DATABASE / API ASET (BULANAN / HARIAN / TAHUNAN / SEMUA) */}
                   {selectedAsset && (
-                    <div className="space-y-2 rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] p-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-2.5 rounded-lg border border-[#0B0B0D]/12 bg-[#F6F6F5] p-3">
+                      <div className="flex flex-col gap-2">
                         <span className="text-[11px] font-bold text-[#0B0B0D]">
-                          Data Live Database ({selectedAsset.ticker})
+                          Data Live Database ({selectedAsset.ticker}) · {getDateFilterRange(modalFilter).label}
                         </span>
-                        <div className="inline-flex rounded-md border border-[#0B0B0D]/12 bg-white p-0.5 text-[10px]">
-                          {(
-                            [
-                              ['this_month', 'Bulan Ini'],
-                              ['today', 'Hari Ini'],
-                              ['this_year', 'Tahun Ini'],
-                              ['all_time', 'Semua'],
-                            ] as Array<[FinancePeriod, string]>
-                          ).map(([p, label]) => (
-                            <button
-                              key={p}
-                              type="button"
-                              onClick={() => setFeedPeriod(p)}
-                              className={`rounded px-2 py-1 font-semibold transition-colors ${
-                                feedPeriod === p ? 'bg-[#0B0B0D] text-white' : 'text-[#4B4B52] hover:text-[#0B0B0D]'
-                              }`}
-                            >
-                              {label}
-                            </button>
-                          ))}
-                        </div>
+                        <PeriodFilterBar value={modalFilter} onChange={setModalFilter} compact />
                       </div>
                       <div className="grid grid-cols-3 gap-2 text-[11px]">
                         <div>
@@ -736,6 +761,9 @@ export function ErpBillingPage() {
                           </p>
                         </div>
                       </div>
+                      {!selectedAssetLookup.exact && selectedAssetLookup.note && (
+                        <p className="text-[10px] leading-snug text-[#4B4B52]">{selectedAssetLookup.note}</p>
+                      )}
                     </div>
                   )}
 

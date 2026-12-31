@@ -19,28 +19,27 @@ import {
 import { useMember } from '../../context/MemberContext'
 import { supabase } from '../../services/supabase'
 import {
+  createDefaultDateFilter,
   fetchBusinessLiveFeeds,
   filterMutationsByPeriod,
   formatIDR,
+  getDateFilterRange,
+  getFeedBucketForDateFilter,
   getFeedBucketForPeriod,
   isFinanceRole,
+  matchesDateFilter,
   mergeLiveFeeds,
   readCachedLiveFeeds,
 } from '../../services/finance'
+import { PeriodFilterBar } from '../../components/PeriodFilterBar'
 import type {
   BankMutation,
   BusinessAsset,
   BusinessLiveFeed,
+  DateFilterState,
   EquityHolding,
   FinancePeriod,
 } from '../../types/finance'
-
-const PERIOD_OPTIONS: { id: FinancePeriod; label: string }[] = [
-  { id: 'today', label: 'Hari Ini' },
-  { id: 'this_month', label: 'Bulan Ini' },
-  { id: 'this_year', label: 'Tahun Ini' },
-  { id: 'all_time', label: 'All-Time' },
-]
 
 const MONO_DONUT_SHADES = ['#0B0B0D', '#52525B', '#A1A1AA', '#D4D4D8', '#27272A']
 
@@ -100,7 +99,7 @@ export function FinancePage() {
   const [mutations, setMutations] = useState<BankMutation[]>([])
   const [equityHoldings, setEquityHoldings] = useState<EquityHolding[]>([])
   const [liveFeeds, setLiveFeeds] = useState<BusinessLiveFeed[]>(() => readCachedLiveFeeds())
-  const [period, setPeriod] = useState<FinancePeriod>('all_time')
+  const [dateFilter, setDateFilter] = useState<DateFilterState>(() => createDefaultDateFilter('all_time'))
   const [selectedAssetId, setSelectedAssetId] = useState<string>('ALL')
   const [directionFilter, setDirectionFilter] = useState<'ALL' | 'IN' | 'OUT'>('ALL')
   const [searchQuery, setSearchQuery] = useState('')
@@ -193,15 +192,25 @@ export function FinancePage() {
     return map
   }, [liveFeeds])
 
+  // Re-fetch live feeds with date range whenever custom filter changes
+  useEffect(() => {
+    const { from, to } = getDateFilterRange(dateFilter)
+    void fetchBusinessLiveFeeds(from && to ? { from, to } : null).then((incoming) => {
+      if (incoming.length > 0) {
+        setLiveFeeds((prev) => mergeLiveFeeds(prev, incoming))
+      }
+    })
+  }, [dateFilter])
+
   const periodMutations = useMemo(
-    () => filterMutationsByPeriod(mutations, period),
-    [mutations, period]
+    () => mutations.filter((m) => matchesDateFilter(m.occurred_at, dateFilter)),
+    [mutations, dateFilter]
   )
 
   const businessRows = useMemo(() => {
     const raw = assets.map((asset) => {
       const feed = feedByTicker.get(asset.ticker.toUpperCase())
-      const bucket = getFeedBucketForPeriod(feed, period)
+      const bucket = getFeedBucketForDateFilter(feed, dateFilter).bucket
       const isLive = feed?.status === 'live' && Boolean(feed.data)
       const jagoIn = periodMutations
         .filter((m) => m.business_asset_id === asset.id && m.direction === 'IN')
@@ -226,7 +235,7 @@ export function FinancePage() {
         contributionPct: totalShare > 0 ? (r.rinzShare / totalShare) * 100 : 0,
       }))
       .sort((a, b) => b.rinzShare - a.rinzShare)
-  }, [assets, feedByTicker, period, periodMutations])
+  }, [assets, feedByTicker, dateFilter, periodMutations])
 
   const totals = useMemo(() => {
     const totalRinzShare = businessRows.reduce((s, r) => s + r.rinzShare, 0)
@@ -314,7 +323,7 @@ export function FinancePage() {
 
     // If bank_mutations has chronological rows, build true cumulative timeline (asset inflow vs expense vs net)
     if (periodMutations.length >= 2) {
-      const groupByMonth = period === 'this_year' || period === 'all_time'
+      const groupByMonth = dateFilter.mode === 'year' || dateFilter.mode === 'all_time'
       const sorted = [...periodMutations].sort(
         (a, b) => new Date(a.occurred_at).getTime() - new Date(b.occurred_at).getTime()
       )
@@ -391,7 +400,7 @@ export function FinancePage() {
       growthSeriesMode: 'horizon' as const,
       netAfterExpenses: netAfter,
     }
-  }, [periodMutations, period, totals.totalRinzShare, totals.jagoOut, assets, feedByTicker, mutations])
+  }, [periodMutations, dateFilter.mode, totals.totalRinzShare, totals.jagoOut, assets, feedByTicker, mutations])
 
   const cashflowSeries = useMemo(() => {
     const chronological = [...periodMutations].sort(
@@ -431,8 +440,7 @@ export function FinancePage() {
     })
   }, [periodMutations, selectedAssetId, directionFilter, searchQuery])
 
-  const activePeriodLabel =
-    PERIOD_OPTIONS.find((p) => p.id === period)?.label || 'All-Time'
+  const activePeriodLabel = useMemo(() => getDateFilterRange(dateFilter).label, [dateFilter])
 
   if (isLoading) {
     return (
@@ -535,32 +543,8 @@ export function FinancePage() {
               </span>
             </div>
 
-            {/* Period Filter Chips */}
-            <div
-              role="tablist"
-              aria-label="Filter periode laporan keuangan"
-              className="flex flex-wrap items-center gap-2"
-            >
-              {PERIOD_OPTIONS.map((opt) => {
-                const isActive = period === opt.id
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    onClick={() => setPeriod(opt.id)}
-                    className={`min-h-[44px] rounded-full px-4 py-2 text-xs font-semibold transition-colors ${
-                      isActive
-                        ? 'bg-[#0B0B0D] text-white'
-                        : 'border border-[#0B0B0D]/10 bg-white text-[#27272A] hover:border-[#0B0B0D]/40'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                )
-              })}
-            </div>
+            {/* Period Filter Bar (Bulanan / Harian / Tahunan / Semua) */}
+            <PeriodFilterBar value={dateFilter} onChange={setDateFilter} />
           </div>
 
           {businessRows.length === 0 ? (

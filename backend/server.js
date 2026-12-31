@@ -960,29 +960,41 @@ const FINANCE_FEED_CONFIG = [
 // In-memory cache so temporary upstream timeouts never zero out portfolio numbers
 const lastGoodFeedByTicker = new Map()
 
-async function fetchLiveFinanceFeeds() {
+async function fetchLiveFinanceFeeds(range = null) {
   const apiKey = String(process.env.RINZ_FINANCE_API_KEY || '').trim()
+  const hasRange = Boolean(range?.from && range?.to)
 
   const feeds = await Promise.all(
     FINANCE_FEED_CONFIG.map(async ({ ticker, name, envKey }) => {
-      const url = String(process.env[envKey] || '').trim()
-      if (!url) {
+      const baseUrl = String(process.env[envKey] || '').trim()
+      if (!baseUrl) {
         return { ticker, name, status: 'unconfigured', error: `${envKey} belum diatur di backend/.env` }
       }
+      let targetUrl = baseUrl
+      if (hasRange) {
+        try {
+          const u = new URL(baseUrl)
+          u.searchParams.set('from', range.from)
+          u.searchParams.set('to', range.to)
+          targetUrl = u.toString()
+        } catch {
+          targetUrl = baseUrl
+        }
+      }
       try {
-        const response = await fetch(url, {
+        const response = await fetch(targetUrl, {
           headers: apiKey ? { 'x-rinz-finance-key': apiKey } : {},
           signal: AbortSignal.timeout(8000),
         })
         if (!response.ok) {
-          const cached = lastGoodFeedByTicker.get(ticker)
+          const cached = !hasRange ? lastGoodFeedByTicker.get(ticker) : null
           if (cached) {
             return { ticker, name: cached.name || name, status: 'live', stale: true, data: cached }
           }
           return { ticker, name, status: 'error', error: `HTTP ${response.status}` }
         }
         const data = await response.json()
-        lastGoodFeedByTicker.set(ticker, data)
+        if (!hasRange) lastGoodFeedByTicker.set(ticker, data)
         return {
           ticker,
           name: data.name || name,
@@ -991,7 +1003,7 @@ async function fetchLiveFinanceFeeds() {
           data,
         }
       } catch (err) {
-        const cached = lastGoodFeedByTicker.get(ticker)
+        const cached = !hasRange ? lastGoodFeedByTicker.get(ticker) : null
         if (cached) {
           return { ticker, name: cached.name || name, status: 'live', stale: true, data: cached }
         }
@@ -1007,12 +1019,15 @@ async function fetchLiveFinanceFeeds() {
 
   return {
     fetched_at: new Date().toISOString(),
+    range: hasRange ? range : null,
     feeds,
   }
 }
 
-app.get('/api/finance/live-feeds', async (_req, res) => {
-  res.json(await fetchLiveFinanceFeeds())
+app.get('/api/finance/live-feeds', async (req, res) => {
+  const from = typeof req.query?.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.from) ? req.query.from : ''
+  const to = typeof req.query?.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.to) ? req.query.to : ''
+  res.json(await fetchLiveFinanceFeeds(from && to ? { from, to } : null))
 })
 
 // ---------- SAFE AGENTIC TOOLS: WEB SEARCH & HTTP FETCH (CURL) ----------
