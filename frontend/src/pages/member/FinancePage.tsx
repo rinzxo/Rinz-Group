@@ -32,6 +32,7 @@ import {
   readCachedLiveFeeds,
 } from '../../services/finance'
 import { PeriodFilterBar } from '../../components/PeriodFilterBar'
+import { CustomSelect } from '../../components/ui/CustomSelect'
 import type {
   BankMutation,
   BusinessAsset,
@@ -100,6 +101,9 @@ export function FinancePage() {
   const [equityHoldings, setEquityHoldings] = useState<EquityHolding[]>([])
   const [liveFeeds, setLiveFeeds] = useState<BusinessLiveFeed[]>(() => readCachedLiveFeeds())
   const [dateFilter, setDateFilter] = useState<DateFilterState>(() => createDefaultDateFilter('all_time'))
+  const [growthFilter, setGrowthFilter] = useState<DateFilterState>(() => createDefaultDateFilter('all_time'))
+  const [growthAssetId, setGrowthAssetId] = useState<string>('ALL')
+  const [growthLiveFeeds, setGrowthLiveFeeds] = useState<BusinessLiveFeed[]>(() => readCachedLiveFeeds())
   const [selectedAssetId, setSelectedAssetId] = useState<string>('ALL')
   const [directionFilter, setDirectionFilter] = useState<'ALL' | 'IN' | 'OUT'>('ALL')
   const [searchQuery, setSearchQuery] = useState('')
@@ -150,6 +154,7 @@ export function FinancePage() {
     const incoming = await fetchBusinessLiveFeeds()
     if (incoming.length > 0) {
       setLiveFeeds((prev) => mergeLiveFeeds(prev, incoming))
+      setGrowthLiveFeeds((prev) => mergeLiveFeeds(prev, incoming))
     }
     setLastUpdated(new Date())
     setIsRefreshingFeeds(false)
@@ -201,6 +206,24 @@ export function FinancePage() {
       }
     })
   }, [dateFilter])
+
+  // Independent live feed fetch for the Growth Chart section
+  useEffect(() => {
+    const { from, to } = getDateFilterRange(growthFilter)
+    void fetchBusinessLiveFeeds(from && to ? { from, to } : null).then((incoming) => {
+      if (incoming.length > 0) {
+        setGrowthLiveFeeds((prev) => mergeLiveFeeds(prev, incoming))
+      }
+    })
+  }, [growthFilter])
+
+  const growthFeedByTicker = useMemo(() => {
+    const map = new Map<string, BusinessLiveFeed>()
+    for (const f of growthLiveFeeds) {
+      map.set(f.ticker.toUpperCase(), f)
+    }
+    return map
+  }, [growthLiveFeeds])
 
   const periodMutations = useMemo(
     () => mutations.filter((m) => matchesDateFilter(m.occurred_at, dateFilter)),
@@ -314,29 +337,59 @@ export function FinancePage() {
     return { equityChartData: slices, totalEquityPct: Number(total.toFixed(2)) }
   }, [equityHoldings])
 
-  const { growthLineSeries, growthSeriesMode, netAfterExpenses } = useMemo(() => {
-    const assetInFromJago = periodMutations
-      .filter((m) => m.direction === 'IN' && m.business_asset_id !== null)
-      .reduce((s, m) => s + Number(m.amount_idr || 0), 0)
-    const effectiveAssetIncome = Math.max(totals.totalRinzShare, assetInFromJago)
-    const netAfter = effectiveAssetIncome - totals.jagoOut
+  const {
+    growthLineSeries,
+    growthSeriesMode,
+    growthEffectiveIncome,
+    growthExpense,
+    netAfterExpenses,
+    growthPeriodLabel,
+    growthScopeLabel,
+  } = useMemo(() => {
+    const gLabel = getDateFilterRange(growthFilter).label
+    const scopedAssets =
+      growthAssetId === 'ALL' ? assets : assets.filter((a) => a.id === growthAssetId)
+    const scopeLabel =
+      growthAssetId === 'ALL'
+        ? 'Gabungan Semua Aset'
+        : scopedAssets[0]?.name || 'Aset Terpilih'
 
-    // If bank_mutations has chronological rows, build true cumulative timeline (asset inflow vs expense vs net)
-    if (periodMutations.length >= 2) {
-      const groupByMonth = dateFilter.mode === 'year' || dateFilter.mode === 'all_time'
-      const sorted = [...periodMutations].sort(
+    const gMutations = mutations.filter((m) => {
+      if (!matchesDateFilter(m.occurred_at, growthFilter)) return false
+      if (growthAssetId !== 'ALL' && m.business_asset_id !== growthAssetId) return false
+      return true
+    })
+
+    const gApiIncome = scopedAssets.reduce((sum, a) => {
+      const feed = growthFeedByTicker.get(a.ticker.toUpperCase())
+      return sum + getFeedBucketForDateFilter(feed, growthFilter).bucket.rinz_share_idr
+    }, 0)
+
+    const gJagoIn = gMutations
+      .filter((m) => m.direction === 'IN')
+      .reduce((s, m) => s + Number(m.amount_idr || 0), 0)
+    const gJagoOut = gMutations
+      .filter((m) => m.direction === 'OUT')
+      .reduce((s, m) => s + Number(m.amount_idr || 0), 0)
+
+    const effectiveAssetIncome = Math.max(gApiIncome, gJagoIn)
+    const netAfter = effectiveAssetIncome - gJagoOut
+
+    // If bank_mutations has chronological rows, build true cumulative timeline in WIB
+    if (gMutations.length >= 2) {
+      const groupByMonth = growthFilter.mode === 'year' || growthFilter.mode === 'all_time'
+      const sorted = [...gMutations].sort(
         (a, b) => new Date(a.occurred_at).getTime() - new Date(b.occurred_at).getTime()
       )
       const buckets = new Map<string, { label: string; income: number; expense: number }>()
 
       for (const tx of sorted) {
         const dt = new Date(tx.occurred_at)
-        const key = groupByMonth
-          ? `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`
-          : dt.toISOString().slice(0, 10)
+        const wibDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(dt)
+        const key = groupByMonth ? wibDate.slice(0, 7) : wibDate
         const label = groupByMonth
-          ? dt.toLocaleDateString('id-ID', { month: 'short', year: '2-digit' })
-          : dt.toLocaleDateString('id-ID', { day: '2-digit', month: 'short' })
+          ? dt.toLocaleDateString('id-ID', { month: 'short', year: '2-digit', timeZone: 'Asia/Jakarta' })
+          : dt.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', timeZone: 'Asia/Jakarta' })
 
         const cur = buckets.get(key) || { label, income: 0, expense: 0 }
         const amt = Number(tx.amount_idr || 0)
@@ -361,11 +414,37 @@ export function FinancePage() {
       return {
         growthLineSeries: points,
         growthSeriesMode: 'chronological' as const,
+        growthEffectiveIncome: effectiveAssetIncome,
+        growthExpense: gJagoOut,
         netAfterExpenses: netAfter,
+        growthPeriodLabel: gLabel,
+        growthScopeLabel: scopeLabel,
       }
     }
 
-    // Fallback using 100% real Live API horizon buckets + real Supabase expenses per horizon
+    // For specific month/date_range/year without >=2 mutations, plot the selected period cleanly
+    if (growthFilter.mode !== 'all_time') {
+      const points = [
+        { label: 'Awal Periode', pemasukanAset: 0, pengeluaran: 0, net: 0 },
+        {
+          label: gLabel,
+          pemasukanAset: Math.round(effectiveAssetIncome),
+          pengeluaran: Math.round(gJagoOut),
+          net: Math.round(netAfter),
+        },
+      ]
+      return {
+        growthLineSeries: points,
+        growthSeriesMode: 'period' as const,
+        growthEffectiveIncome: effectiveAssetIncome,
+        growthExpense: gJagoOut,
+        netAfterExpenses: netAfter,
+        growthPeriodLabel: gLabel,
+        growthScopeLabel: scopeLabel,
+      }
+    }
+
+    // Fallback for All-Time: 100% real Live API horizon buckets + real Supabase expenses per horizon
     const horizons: { id: FinancePeriod; label: string }[] = [
       { id: 'today', label: 'Hari Ini' },
       { id: 'this_month', label: 'Bulan Ini' },
@@ -374,11 +453,13 @@ export function FinancePage() {
     ]
 
     const points = horizons.map((h) => {
-      const apiIncome = assets.reduce((sum, a) => {
-        const feed = feedByTicker.get(a.ticker.toUpperCase())
+      const apiIncome = scopedAssets.reduce((sum, a) => {
+        const feed = growthFeedByTicker.get(a.ticker.toUpperCase())
         return sum + getFeedBucketForPeriod(feed, h.id).rinz_share_idr
       }, 0)
-      const hMuts = filterMutationsByPeriod(mutations, h.id)
+      const hMuts = filterMutationsByPeriod(mutations, h.id).filter(
+        (m) => growthAssetId === 'ALL' || m.business_asset_id === growthAssetId
+      )
       const jagoExpense = hMuts
         .filter((m) => m.direction === 'OUT')
         .reduce((sum, m) => sum + Number(m.amount_idr || 0), 0)
@@ -398,9 +479,13 @@ export function FinancePage() {
     return {
       growthLineSeries: points,
       growthSeriesMode: 'horizon' as const,
+      growthEffectiveIncome: effectiveAssetIncome,
+      growthExpense: gJagoOut,
       netAfterExpenses: netAfter,
+      growthPeriodLabel: gLabel,
+      growthScopeLabel: scopeLabel,
     }
-  }, [periodMutations, dateFilter.mode, totals.totalRinzShare, totals.jagoOut, assets, feedByTicker, mutations])
+  }, [growthFilter, growthAssetId, assets, growthFeedByTicker, mutations])
 
   const cashflowSeries = useMemo(() => {
     const chronological = [...periodMutations].sort(
@@ -832,15 +917,17 @@ export function FinancePage() {
           </div>
           {/* Full-width Line Chart: Pertumbuhan Pemasukan Aset vs Pengeluaran & Net */}
           <div className="rounded-[24px] border border-[#0B0B0D]/8 bg-white p-6">
-            <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+            <div className="mb-4 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
               <div>
                 <h3 className="text-base font-bold text-[#0B0B0D]">
                   Pertumbuhan Pemasukan Aset vs Pengeluaran
                 </h3>
                 <p className="text-xs text-[#71717A]">
                   {growthSeriesMode === 'chronological'
-                    ? `Tren kumulatif pemasukan aset dikurangi pengeluaran (${activePeriodLabel})`
-                    : 'Kurva pertumbuhan dari Live API Aset dikurangi pengeluaran tercatat per horizon waktu'}
+                    ? `Tren kumulatif ${growthScopeLabel} dikurangi pengeluaran (${growthPeriodLabel})`
+                    : growthSeriesMode === 'period'
+                      ? `Ringkasan ${growthScopeLabel} vs pengeluaran periode ${growthPeriodLabel}`
+                      : `Kurva pertumbuhan ${growthScopeLabel} dari Live API dikurangi pengeluaran per horizon waktu`}
                 </p>
               </div>
 
@@ -848,12 +935,12 @@ export function FinancePage() {
                 <div>
                   <span className="text-[#71717A]">Pemasukan Aset: </span>
                   <strong className="text-[#0B0B0D]">
-                    {formatIDR(Math.max(totals.totalRinzShare, totals.jagoIn))}
+                    {formatIDR(growthEffectiveIncome)}
                   </strong>
                 </div>
                 <div>
                   <span className="text-[#71717A]">Pengeluaran: </span>
-                  <strong className="text-[#52525B]">-{formatIDR(totals.jagoOut)}</strong>
+                  <strong className="text-[#52525B]">-{formatIDR(growthExpense)}</strong>
                 </div>
                 <div>
                   <span className="text-[#71717A]">Net Bersih: </span>
@@ -862,6 +949,22 @@ export function FinancePage() {
                     {formatIDR(netAfterExpenses)}
                   </strong>
                 </div>
+              </div>
+            </div>
+
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#0B0B0D]/8 bg-[#F6F6F5] p-2.5">
+              <PeriodFilterBar value={growthFilter} onChange={setGrowthFilter} compact />
+              <div className="w-full sm:w-[210px]">
+                <CustomSelect
+                  size="sm"
+                  value={growthAssetId}
+                  onChange={setGrowthAssetId}
+                  options={[
+                    { value: 'ALL', label: 'Semua Aset (Gabungan)' },
+                    ...assets.map((a) => ({ value: a.id, label: a.name })),
+                  ]}
+                  placeholder="Pilih Aset"
+                />
               </div>
             </div>
 
