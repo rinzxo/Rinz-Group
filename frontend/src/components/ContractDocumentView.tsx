@@ -1323,7 +1323,7 @@ export function ContractDocumentView({
                   src="/assets/logo/RG3C.png"
                   alt="RG3C+"
                   onError={() => setHasRg3cLogo(false)}
-                  style={{ height: '42px', width: 'auto', maxWidth: '96px', objectFit: 'contain', flexShrink: 0 }}
+                  style={{ width: '58px', height: '58px', objectFit: 'contain', flexShrink: 0 }}
                 />
               ) : (
                 <div style={{ fontWeight: 900, fontSize: '20px', letterSpacing: '-0.04em', flexShrink: 0, lineHeight: 1 }}>
