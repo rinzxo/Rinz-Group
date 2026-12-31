@@ -222,7 +222,7 @@ export function PeriodFilterBar({ value, onChange, compact = false }: PeriodFilt
   const thisMonth = today.slice(0, 7)
   const lastMonth = shiftMonthStr(thisMonth, -1)
   const currentYear = Number(today.slice(0, 4))
-  const yearOptions = [currentYear - 2, currentYear - 1, currentYear, currentYear + 1].map((y) => ({
+  const yearOptions = [currentYear - 2, currentYear - 1, currentYear].map((y) => ({
     value: String(y),
     label: String(y),
   }))

@@ -298,13 +298,13 @@ export function getFeedBucketForDateFilter(
     return { bucket: feed.data.last_month, exact: true }
   }
   if (filter.mode === 'year' && filter.year === thisYear) {
-    return { bucket: feed.data.this_year || feed.data.all_time || EMPTY_BUCKET, exact: true }
+    return { bucket: feed.data.this_year || EMPTY_BUCKET, exact: true }
   }
-  // Upstream API doesn't expose historical buckets for this custom date yet: fallback honestly to all_time with notice
+  // Never fabricate or leak All-Time numbers into an empty/unsupported period (e.g. future dates or historical range without custom_range)
   return {
-    bucket: feed.data.all_time || EMPTY_BUCKET,
+    bucket: EMPTY_BUCKET,
     exact: false,
-    note: 'API aset ini belum menyediakan filter tanggal historis; menampilkan total All-Time sebagai referensi.',
+    note: 'Belum ada data dari API aset untuk periode ini.',
   }
 }
 
