@@ -1303,7 +1303,7 @@ export function ContractDocumentView({
               <img
                 src="/assets/logo/RINZ.png"
                 alt="RINZ GROUP"
-                style={{ width: '58px', height: '58px', objectFit: 'contain', flexShrink: 0 }}
+                style={{ width: '56px', height: '56px', objectFit: 'contain', flexShrink: 0 }}
               />
               <div style={{ flex: 1, textAlign: 'center' }}>
                 <div style={{ fontSize: '15.5px', fontWeight: 800, letterSpacing: '0.02em', lineHeight: 1.25 }}>
@@ -1323,7 +1323,7 @@ export function ContractDocumentView({
                   src="/assets/logo/RG3C.png"
                   alt="RG3C+"
                   onError={() => setHasRg3cLogo(false)}
-                  style={{ width: '58px', height: '58px', objectFit: 'contain', flexShrink: 0 }}
+                  style={{ width: '64px', height: '64px', objectFit: 'contain', flexShrink: 0 }}
                 />
               ) : (
                 <div style={{ fontWeight: 900, fontSize: '20px', letterSpacing: '-0.04em', flexShrink: 0, lineHeight: 1 }}>
