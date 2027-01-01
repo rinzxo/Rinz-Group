@@ -31,3 +31,5 @@ dist-ssr
 .env
 **/.env
 service_account/
+backend/data/db-backups/
+backend/data/db-backup-config.json

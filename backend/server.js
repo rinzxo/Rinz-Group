@@ -33,6 +33,21 @@ import {
   updateLogoLibraryContent
 } from './services/portfolioService.js'
 import { normalizeLocaleValue, translateCachedValue } from './services/translationService.js'
+import {
+  deleteProject as deleteBackupProject,
+  deleteSnapshot as deleteBackupSnapshot,
+  getSnapshotDetail,
+  listProjects as listBackupProjects,
+  listSnapshots as listBackupSnapshots,
+  migrateSnapshot,
+  restoreSnapshot,
+  runProjectBackup,
+  startBackupScheduler,
+  testProjectConnection,
+  testSupabaseConnection,
+  updateProjectSchedule,
+  upsertProject as upsertBackupProject,
+} from './services/supabaseBackupService.js'
 
 dotenv.config()
 
@@ -1874,6 +1889,170 @@ app.post('/api/executive-agent/tts', async (req, res) => {
   }
 })
 
+// ================= SUPABASE DB BACKUP, REROLL & MIGRATION HUB =================
+async function requireHoldingAdmin(req, res, next) {
+  try {
+    const authHeader = String(req.headers.authorization || '')
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : ''
+    if (!token) {
+      return res.status(401).json({ error: 'Sesi login member diperlukan.' })
+    }
+    const sbUrl = (process.env.RINZ_SUPABASE_URL || process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '')
+    const sbAnon = (process.env.RINZ_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim()
+    if (!sbUrl || !sbAnon) {
+      return res.status(503).json({
+        error: 'RINZ_SUPABASE_URL dan RINZ_SUPABASE_ANON_KEY belum disetel di backend/.env.',
+      })
+    }
+    const userRes = await fetch(`${sbUrl}/auth/v1/user`, {
+      headers: { apikey: sbAnon, Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(10000),
+    })
+    if (!userRes.ok) {
+      return res.status(401).json({ error: 'Token sesi tidak valid atau sudah kedaluwarsa.' })
+    }
+    const user = await userRes.json()
+    if (!user?.id) {
+      return res.status(401).json({ error: 'Pengguna tidak dikenali.' })
+    }
+    const profRes = await fetch(
+      `${sbUrl}/rest/v1/employee_profiles?id=eq.${encodeURIComponent(user.id)}&select=id,name,email,app_role`,
+      {
+        headers: { apikey: sbAnon, Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(10000),
+      }
+    )
+    if (!profRes.ok) {
+      return res.status(403).json({ error: 'Gagal memverifikasi role member.' })
+    }
+    const profiles = await profRes.json()
+    const profile = Array.isArray(profiles) ? profiles[0] : null
+    if (!profile || profile.app_role !== 'holding_admin') {
+      return res.status(403).json({ error: 'Akses khusus Holding Admin.' })
+    }
+    req.memberProfile = profile
+    return next()
+  } catch (err) {
+    console.error('requireHoldingAdmin error:', err?.message || err)
+    return res.status(500).json({ error: 'Gagal memeriksa autentikasi.' })
+  }
+}
+
+app.get('/api/db-backup/projects', requireHoldingAdmin, (_req, res) => {
+  try {
+    res.json({ ok: true, projects: listBackupProjects() })
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal memuat daftar database.' })
+  }
+})
+
+app.post('/api/db-backup/projects', requireHoldingAdmin, (req, res) => {
+  try {
+    const project = upsertBackupProject(req.body || {})
+    res.json({ ok: true, project })
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menyimpan database.' })
+  }
+})
+
+app.delete('/api/db-backup/projects/:id', requireHoldingAdmin, (req, res) => {
+  try {
+    res.json({ ok: true, ...deleteBackupProject(req.params.id) })
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menghapus database.' })
+  }
+})
+
+app.put('/api/db-backup/projects/:id/schedule', requireHoldingAdmin, (req, res) => {
+  try {
+    const project = updateProjectSchedule(req.params.id, req.body || {})
+    res.json({ ok: true, project })
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal memperbarui jadwal.' })
+  }
+})
+
+app.post('/api/db-backup/projects/:id/test', requireHoldingAdmin, async (req, res) => {
+  try {
+    const result = await testProjectConnection(req.params.id)
+    res.json(result)
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Koneksi gagal.' })
+  }
+})
+
+app.post('/api/db-backup/test-connection', requireHoldingAdmin, async (req, res) => {
+  try {
+    const { supabaseUrl, serviceRoleKey } = req.body || {}
+    const result = await testSupabaseConnection(supabaseUrl, serviceRoleKey)
+    res.json(result)
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Koneksi gagal.' })
+  }
+})
+
+app.post('/api/db-backup/projects/:id/backup', requireHoldingAdmin, async (req, res) => {
+  try {
+    const manifest = await runProjectBackup(req.params.id, 'manual')
+    res.json({ ok: true, snapshot: manifest })
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Backup gagal.' })
+  }
+})
+
+app.get('/api/db-backup/projects/:id/snapshots', requireHoldingAdmin, (req, res) => {
+  try {
+    res.json({ ok: true, snapshots: listBackupSnapshots(req.params.id) })
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal memuat snapshot.' })
+  }
+})
+
+app.get('/api/db-backup/projects/:id/snapshots/:snapshotId', requireHoldingAdmin, (req, res) => {
+  try {
+    res.json({ ok: true, snapshot: getSnapshotDetail(req.params.id, req.params.snapshotId) })
+  } catch (err) {
+    res.status(404).json({ error: err instanceof Error ? err.message : 'Snapshot tidak ditemukan.' })
+  }
+})
+
+app.delete('/api/db-backup/projects/:id/snapshots/:snapshotId', requireHoldingAdmin, (req, res) => {
+  try {
+    res.json({ ok: true, ...deleteBackupSnapshot(req.params.id, req.params.snapshotId) })
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Gagal menghapus snapshot.' })
+  }
+})
+
+app.post('/api/db-backup/projects/:id/snapshots/:snapshotId/restore', requireHoldingAdmin, async (req, res) => {
+  try {
+    const { tables = null, dryRun = true } = req.body || {}
+    const result = await restoreSnapshot(req.params.id, req.params.snapshotId, {
+      tables: Array.isArray(tables) && tables.length ? tables : null,
+      dryRun: dryRun !== false,
+    })
+    res.json({ ok: true, result })
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Restore gagal.' })
+  }
+})
+
+app.post('/api/db-backup/projects/:id/snapshots/:snapshotId/migrate', requireHoldingAdmin, async (req, res) => {
+  try {
+    const { targetUrl, targetServiceKey, tables = null, dryRun = true } = req.body || {}
+    const result = await migrateSnapshot(req.params.id, req.params.snapshotId, {
+      targetUrl,
+      targetServiceKey,
+      tables: Array.isArray(tables) && tables.length ? tables : null,
+      dryRun: dryRun !== false,
+    })
+    res.json({ ok: true, result })
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Migrasi gagal.' })
+  }
+})
+
 app.listen(port, () => {
+  startBackupScheduler()
   console.log(`Rinz Group backend running on http://localhost:${port}`)
 })

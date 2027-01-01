@@ -8,6 +8,7 @@ import {
   ChartBar,
   ChatsCircle,
   CheckSquareOffset,
+  Database,
   Gavel,
   List,
   Receipt,
@@ -54,6 +55,7 @@ const railItems: NavIconItem[] = [
   { to: '/calendar', label: 'Calendar', Icon: CalendarBlank },
   { to: '/guides', label: 'Panduan Jabatan', Icon: BookOpenText },
   { to: '/finance', label: 'Finance Report', Icon: ChartBar },
+  { to: '/db-backup', label: 'DB Backup & Migrasi', Icon: Database },
   { to: '/profile', label: 'My Profile', Icon: UserCircle },
 ]
 
@@ -115,7 +117,8 @@ export function MemberLayout() {
     (i) =>
       (i.to !== '/billing' || canViewBilling) &&
       (i.to !== '/board' || canViewBoard) &&
-      (i.to !== '/executive-ai' || isMajorityDirector)
+      (i.to !== '/executive-ai' || isMajorityDirector) &&
+      (i.to !== '/db-backup' || profile.appRole === 'holding_admin')
   )
 
   const isAdminEligible =

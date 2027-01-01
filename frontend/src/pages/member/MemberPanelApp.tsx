@@ -32,6 +32,7 @@ const TicketsPage = lazy(() => import('./TicketsPage').then((m) => ({ default: m
 const TicketDetailPage = lazy(() => import('./TicketDetailPage').then((m) => ({ default: m.TicketDetailPage })))
 const ErpBillingPage = lazy(() => import('./ErpBillingPage').then((m) => ({ default: m.ErpBillingPage })))
 const BoardRoomPage = lazy(() => import('./BoardRoomPage').then((m) => ({ default: m.BoardRoomPage })))
+const DbBackupPage = lazy(() => import('./DbBackupPage').then((m) => ({ default: m.DbBackupPage })))
 const ExecutiveAgentPage = lazy(() => import('./ExecutiveAgentPage').then((m) => ({ default: m.ExecutiveAgentPage })))
 const ClientPortalPage = lazy(() => import('../portal/ClientPortalPage').then((m) => ({ default: m.ClientPortalPage })))
 const DownloadAppPage = lazy(() => import('../DownloadAppPage').then((m) => ({ default: m.DownloadAppPage })))
@@ -60,6 +61,7 @@ export function MemberPanelApp() {
               <Route path="/missions/:id" element={<MissionForumPage />} />
               <Route path="/profile" element={<ProfilePage />} />
               <Route path="/finance" element={<FinancePage />} />
+              <Route path="/db-backup" element={<DbBackupPage />} />
               <Route path="/chat" element={<ChatPage />} />
               {/* Future routes: /settings */}
             </Route>
